@@ -1185,7 +1185,7 @@ class UPE(Model):
                 if force_update: self.g2_pol = self.mode.g2_pol
 
 
-class Manakov(NLSE):
+class Manakov(Model):
     """
     A model for simulating pulse propagation in weakly birefringent fibers
     using the Manakov equation.
@@ -1268,39 +1268,19 @@ class Manakov(NLSE):
             from pynlo.utility.fiber_attenuation import calc_fiber_attenuation
             self.alpha_array = calc_fiber_attenuation(lambda_grid, fiber_type)
 
-        #---- Set placeholder gamma for parent init
-        # Parent init will call update_nonlinearity which needs a valid gamma
-        if n2 is not None and A_eff is not None:
-            # Compute dynamic gamma now using pulse_x's grid
-            f_abs = pulse_x.v_grid
-            omega_abs = 2 * np.pi * f_abs
-            if callable(A_eff):
-                lambda_grid = c / f_abs
-                A_eff_grid = A_eff(lambda_grid)
-            elif np.isscalar(A_eff):
-                A_eff_grid = np.full_like(f_abs, A_eff)
-            else:
-                A_eff_grid = np.asarray(A_eff)
-            gamma_temp = (omega_abs * n2) / (c * A_eff_grid) * manakov_factor
-            # Set g3 from gamma: gamma = 3/2 * w_grid * g3, so g3 = gamma / (3/2 * w_grid)
-            w_grid_temp = 2 * np.pi * f_abs
-            mode._g3 = gamma_temp / (1.5 * w_grid_temp)  # Temporarily set g3
-        elif mode.gamma is not None:
-            gamma_temp = mode.gamma * manakov_factor
-            w_grid_temp = 2 * np.pi * pulse_x.v_grid
-            mode._g3 = gamma_temp / (1.5 * w_grid_temp)
-        else:
-            raise ValueError(
-                "Either (n2, A_eff) must be provided, or mode must have gamma defined")
+        #---- Validate gamma input
+        # Note: We'll compute self.gamma after parent init, but validate here
+        # to provide better error messages
+        if n2 is None or A_eff is None:
+            if mode.gamma is None:
+                raise ValueError(
+                    "Either (n2, A_eff) must be provided, or mode must have gamma defined")
 
         #---- Initialize with first pulse (shared linear operator)
-        # Call Model.__init__ directly to bypass NLSE's gamma requirement
+        # Call Model.__init__ directly (Manakov inherits from Model directly)
+        # Note: We use the original mode here; Model.__init__ will copy it.
+        # The Manakov-specific gamma is set after parent init.
         Model.__init__(self, pulse_x, mode)
-
-        #---- NLSE-specific setup
-        if mode.rv_grid is not None:
-            assert (mode.rv_grid.size == pulse_x.rtf_grids(alias=0).v_grid.size), (
-                "The pulse and mode must be defined over the same frequency grid")
 
         #---- Implementation Details
         self._linear_operator = self._linear_operator_fft_order
@@ -1405,9 +1385,9 @@ class Manakov(NLSE):
         #---- Standard FFT Order (axis=1 for frequency)
         a_v = fft.ifftshift(a_v, axis=1)
 
-        #---- Propagate
-        a_v, z, dz, k5_v, cont = super().propagate(
-            a_v, z, z_stop, dz, local_error, k5_v=k5_v, cont=cont)
+        #---- Propagate (use Model.propagate directly to skip NLSE.propagate)
+        a_v, z, dz, k5_v, cont = Model.propagate(
+            self, a_v, z, z_stop, dz, local_error, k5_v=k5_v, cont=cont)
 
         #---- Monotonic Order
         a_v = fft.fftshift(a_v, axis=1)
@@ -1545,6 +1525,24 @@ class Manakov(NLSE):
         #---- RK3
         a_RK3_v = rk3(b_v, k4_v, k5_v, dz)
         return a_RK4_v, a_RK3_v, k5_v
+
+    #---- Operators
+    def _linear_operator_fft_order(self, dz):
+        """
+        The action of the linear operator integrated over the given step size,
+        arranged in standard fft order.
+
+        Parameters
+        ----------
+        dz : float
+            The step size.
+
+        Returns
+        -------
+        ndarray of complex
+
+        """
+        return linear_operator(self._kappa_cm, dz)
 
     def _nonlinear_operator_fft_order(self, a_v_2d):
         """
@@ -1706,10 +1704,37 @@ class Manakov(NLSE):
             pulse=(pulse_out_x, pulse_out_y), z=z_record, a_t=a_t, a_v=a_v)
         return sim_res
 
+    #---- Z-Dependency
     def update_linearity(self, force_update=False):
         """Update all z-dependent linear parameters (including dynamic alpha)."""
         super().update_linearity(force_update=force_update)
+        # Recompute beta_cm with comoving frame
+        beta1_v0 = fdd(self.beta, self.dw, self.pulse.v0_idx)
+        self.beta_cm = self.beta - beta1_v0 * self.w_grid
+        # Apply dynamic alpha
         self._kappa_cm = fft.ifftshift(self.beta_cm + 0.5j * self.alpha_array)
+
+    def update_nonlinearity(self, force_update=False):
+        """Update all z-dependent nonlinear parameters."""
+        # 2nd order not supported
+        if self.mode.g2 is not None:
+            warnings.warn("2nd-order nonlinearity is not implemented in this model", stacklevel=2)
+
+        #---- Gamma (dynamic or from mode)
+        if self.mode.z_nonlinear.g3 or force_update:
+            if self._n2_input is not None and self._A_eff_input is not None:
+                self.gamma = self._compute_dynamic_gamma(
+                    self._n2_input, self._A_eff_input, self._lambda_ref_input)
+            elif self.mode.gamma is not None:
+                self.gamma = self.mode.gamma * self.manakov_factor
+            else:
+                raise ValueError(
+                    "Either (n2, A_eff) must be provided, or mode must have gamma defined")
+            self._1j_gamma = fft.ifftshift(-1j * self.gamma)
+
+        #---- Raman
+        if self.mode.z_nonlinear.r3 or force_update:
+            self.r3 = self.mode.r3
 
 
 # %% Multi-Mode Models
