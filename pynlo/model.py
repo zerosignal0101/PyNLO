@@ -238,6 +238,7 @@ class Model():
         if z_grid.size==1:
             # Since only the end point was given, the start point is the origin
             z_grid = np.append(0.0, z_grid)
+        assert all(np.diff(z_grid) > 0), "`z_grid` must be monotonically increasing."
 
         if n_records is None:
             n_records = z_grid.size
@@ -266,7 +267,7 @@ class Model():
 
         # Step Size
         if dz is None:
-            dz = self.estimate_step_size(pulse_out.a_v, z, local_error)
+            dz = self.estimate_step_size(local_error=local_error, a_v=pulse_out.a_v, z=z)
             print("Initial Step Size:\t{:.3g}m".format(dz))
 
         # Plotting
@@ -300,7 +301,7 @@ class Model():
                     if z==z_grid[-1]:
                         # End Animation
                         self._finish_plots(plot, pulse_out, a_v, z_idx)
-
+        self._dz = dz # record final step size
         sim_res = SimulationResult(
             pulse=pulse_out, z=z_record, a_t=a_t, a_v=a_v)
         return sim_res
@@ -375,6 +376,8 @@ class Model():
             if error_ratio > 2:
                 # Reject this step and calculate with a smaller dz
                 dz = dz/2
+                if dz < 1e-15*z: # minimum step size
+                    assert dz > z*1e-15, "Minimum step size reached, the specified local error is unachievable"
                 cont = False
             else:
                 # Update parameters for the next loop
@@ -384,7 +387,7 @@ class Model():
                 if (not final_step) or (error_ratio > 1):
                     dz = dz / max(error_ratio, 0.5)
                 else:
-                    dz = dz_adaptive # if final step, use adaptive step size
+                    dz = dz_adaptive # return to adaptive step size if final step
                 cont = True
 
         return a_v, z, dz, k5_v, cont
@@ -444,6 +447,7 @@ class Model():
         if k5_v is None:
             if self.mode.z_nonlinear.any and not cont: self.update_nonlinearity()
             k5_v = self._nonlinear_operator(a_v)
+            if self.mode.z_arbitrary: k5_v += self.mode.dadz(a_v)
 
         ai_v = ip_v * a_v # into interaction picture
         ki1_v = ip_v * k5_v # into interaction picture
@@ -455,9 +459,11 @@ class Model():
 
         ai2_v = rk1(ai_v, ki1_v, 0.5*dz)
         ki2_v = self._nonlinear_operator(ai2_v)
+        if self.mode.z_arbitrary: ki2_v += self.mode.dadz(ai2_v)
 
         ai3_v = rk1(ai_v, ki2_v, 0.5*dz)
         ki3_v = self._nonlinear_operator(ai3_v)
+        if self.mode.z_arbitrary: ki3_v += self.mode.dadz(ai3_v)
 
         #---- k4
         if self.mode.z_mode:
@@ -470,12 +476,14 @@ class Model():
         ai4_v = rk1(ai_v, ki3_v, dz)
         a4_v = ip_v * ai4_v # out of interaction picture
         k4_v = self._nonlinear_operator(a4_v)
+        if self.mode.z_arbitrary: k4_v += self.mode.dadz(a4_v)
 
         #---- RK4
         a_RK4_v, b_v = rk4(ai_v, ki1_v, ki2_v, ki3_v, k4_v, ip_v, dz)
 
         #---- k5
         k5_v = self._nonlinear_operator(a_RK4_v)
+        if self.mode.z_arbitrary: k5_v += self.mode.dadz(a_RK4_v)
 
         #---- RK3
         a_RK3_v = rk3(b_v, k4_v, k5_v, dz)
@@ -627,7 +635,8 @@ class Model():
             ax0.set_title("Instantaneous Power")
             ax0.set_ylabel("W")
             ax0.set_xlabel("Delay (ps)")
-            ax1.set_ylabel("Frequency (THz)")
+            ax1.set_title("Instantaneous Frequency")
+            ax1.set_ylabel("THz")
             ax1.set_xlabel("Delay (ps)")
 
             # Y Boundaries
@@ -654,7 +663,8 @@ class Model():
             ax0.set_title("Power Spectrum")
             ax0.set_ylabel("J / THz")
             ax0.set_xlabel("Frequency (THz)")
-            ax1.set_ylabel("Delay (ps)")
+            ax1.set_title("Group Delay")
+            ax1.set_ylabel("ps")
             ax1.set_xlabel("Frequency (THz)")
 
             # Y Boundaries
@@ -681,7 +691,8 @@ class Model():
             ax0.set_title("Power Spectrum")
             ax0.set_ylabel("J / nm")
             ax0.set_xlabel("Wavelength (nm)")
-            ax1.set_ylabel("Delay (ps)")
+            ax1.set_title("Group Delay")
+            ax1.set_ylabel("ps")
             ax1.set_xlabel("Wavelength (nm)")
 
             # Y Boundaries
