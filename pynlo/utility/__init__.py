@@ -11,7 +11,7 @@ susceptibilities, as well as an efficient interface to fast Fourier transforms.
 __all__ = ["chi1", "chi2", "chi3", "fft",
            "vacuum", "taylor_series",
            "shift", "resample_v", "resample_t",
-           "TFGrid"]
+           "TFGrid", "fiber_attenuation"]
 
 
 # %% Imports
@@ -22,7 +22,7 @@ import copy
 import numpy as np
 from scipy.constants import pi, h
 
-from pynlo.utility import chi1, chi2, chi3, fft
+from pynlo.utility import chi1, chi2, chi3, fft, fiber_attenuation
 
 
 # %% Collections

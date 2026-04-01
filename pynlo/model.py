@@ -4,7 +4,7 @@ Models for simulating the propagation of light through optical media.
 
 """
 
-__all__ = ["Model", "NLSE", "UPE"]
+__all__ = ["Model", "NLSE", "UPE", "Manakov"]
 
 
 # %% Imports
@@ -1183,6 +1183,533 @@ class UPE(Model):
                 self.g2_pol = self.mode.g2_inv[self.mode.z]
             except (KeyError, TypeError):
                 if force_update: self.g2_pol = self.mode.g2_pol
+
+
+class Manakov(NLSE):
+    """
+    A model for simulating pulse propagation in weakly birefringent fibers
+    using the Manakov equation.
+
+    The Manakov equation describes the statistical average of pulse propagation
+    in fibers with random birefringence. It includes cross-phase modulation (XPM)
+    between orthogonal polarizations and the Manakov factor of 8/9.
+
+    Parameters
+    ----------
+    pulses : list of Pulse
+        [pulse_x, pulse_y] - The x and y polarization components of the input pulse.
+    mode : Mode
+        The optical mode in which the pulse propagates (shared by both polarizations).
+    manakov_factor : float, optional
+        The Manakov factor for random birefringence. Default is 8/9.
+    n2 : float, optional
+        The nonlinear refractive coefficient [m^2/W]. If provided with A_eff,
+        dynamic gamma will be computed.
+    A_eff : float, array_like, or callable, optional
+        The effective mode area [m^2]. Can be a constant, an array over frequency,
+        or a callable function of wavelength.
+    lambda_ref : float, optional
+        Reference wavelength for A_eff if A_eff is a constant.
+    alpha_array : array_like, optional
+        Frequency-dependent attenuation coefficient [Np/m]. If None, will be
+        computed from fiber_type.
+    fiber_type : str, optional
+        Fiber type for computing dynamic alpha: 'ssmf', 'dsf', or 'nzdsf'.
+        Default is 'ssmf'.
+
+    Notes
+    -----
+    The Manakov equation is:
+
+    .. math::
+
+        \\frac{\\partial A_x}{\\partial z} = D(\\omega)A_x + i\\gamma_m(\\omega)\\mathcal{F}\\{A_x \\cdot (R \\ast |A|^2)\\}
+        \\frac{\\partial A_y}{\\partial z} = D(\\omega)A_y + i\\gamma_m(\\omega)\\mathcal{F}\\{A_y \\cdot (R \\ast |A|^2)\\}
+
+    where:
+
+    - :math:`|A|^2 = |A_x|^2 + |A_y|^2` is the total intensity
+    - :math:`\\gamma_m(\\omega) = \\frac{8}{9}\\frac{\\omega n_2}{c A_{eff}(\\omega)}` is the dynamic gamma
+    - :math:`D(\\omega) = -\\frac{\\alpha(\\omega)}{2} + i\\frac{\\beta_2}{2}\\omega^2 + i\\frac{\\beta_3}{6}\\omega^3 + \\cdots`
+
+    The dynamic gamma implicitly includes self-steepening effects for
+    ultra-wideband simulations.
+
+    """
+    def __init__(self, pulses, mode, manakov_factor=8/9,
+                 n2=None, A_eff=None, lambda_ref=None,
+                 alpha_array=None, fiber_type='ssmf'):
+        #---- Validate Input
+        assert len(pulses) == 2, "Manakov requires 2 polarization components"
+        pulse_x, pulse_y = pulses
+        assert isinstance(pulse_x, Pulse) and isinstance(pulse_y, Pulse)
+        assert (pulse_x.v_grid == pulse_y.v_grid).all(), (
+            "Pulses must be defined over the same frequency grid")
+        assert (pulse_x.v_grid == mode.v_grid).all(), (
+            "Pulse and mode must be defined over the same frequency grid")
+
+        #---- Store parameters before parent initialization
+        self._n_pol = 2
+        self.pulses = [pulse_x.copy(), pulse_y.copy()]
+        self.manakov_factor = manakov_factor
+        self._n2_input = n2
+        self._A_eff_input = A_eff
+        self._lambda_ref_input = lambda_ref
+
+        #---- Dynamic Alpha (compute before parent init)
+        if alpha_array is not None:
+            alpha_array_input = np.asarray(alpha_array)
+            assert len(alpha_array_input) == len(pulse_x.v_grid), (
+                "alpha_array must match v_grid length")
+            self.alpha_array = alpha_array_input
+        else:
+            # Compute dynamic alpha from frequency grid
+            lambda_grid = c / pulse_x.v_grid
+            from pynlo.utility.fiber_attenuation import calc_fiber_attenuation
+            self.alpha_array = calc_fiber_attenuation(lambda_grid, fiber_type)
+
+        #---- Set placeholder gamma for parent init
+        # Parent init will call update_nonlinearity which needs a valid gamma
+        if n2 is not None and A_eff is not None:
+            # Compute dynamic gamma now using pulse_x's grid
+            f_abs = pulse_x.v_grid
+            omega_abs = 2 * np.pi * f_abs
+            if callable(A_eff):
+                lambda_grid = c / f_abs
+                A_eff_grid = A_eff(lambda_grid)
+            elif np.isscalar(A_eff):
+                A_eff_grid = np.full_like(f_abs, A_eff)
+            else:
+                A_eff_grid = np.asarray(A_eff)
+            gamma_temp = (omega_abs * n2) / (c * A_eff_grid) * manakov_factor
+            # Set g3 from gamma: gamma = 3/2 * w_grid * g3, so g3 = gamma / (3/2 * w_grid)
+            w_grid_temp = 2 * np.pi * f_abs
+            mode._g3 = gamma_temp / (1.5 * w_grid_temp)  # Temporarily set g3
+        elif mode.gamma is not None:
+            gamma_temp = mode.gamma * manakov_factor
+            w_grid_temp = 2 * np.pi * pulse_x.v_grid
+            mode._g3 = gamma_temp / (1.5 * w_grid_temp)
+        else:
+            raise ValueError(
+                "Either (n2, A_eff) must be provided, or mode must have gamma defined")
+
+        #---- Initialize with first pulse (shared linear operator)
+        # Call Model.__init__ directly to bypass NLSE's gamma requirement
+        Model.__init__(self, pulse_x, mode)
+
+        #---- NLSE-specific setup
+        if mode.rv_grid is not None:
+            assert (mode.rv_grid.size == pulse_x.rtf_grids(alias=0).v_grid.size), (
+                "The pulse and mode must be defined over the same frequency grid")
+
+        #---- Implementation Details
+        self._linear_operator = self._linear_operator_fft_order
+        self._nonlinear_operator = self._nonlinear_operator_fft_order
+
+        #---- 2D spectral array [2, n_points]
+        self._a_v = np.empty((2, self.n_points), dtype=complex)
+        self._a_v[0, :] = self.pulses[0].a_v
+        self._a_v[1, :] = self.pulses[1].a_v
+
+        #---- Dynamic Gamma (recompute now using self.v_grid for consistency)
+        if n2 is not None and A_eff is not None:
+            self.gamma = self._compute_dynamic_gamma(n2, A_eff, lambda_ref)
+        elif self.mode.gamma is not None:
+            self.gamma = self.mode.gamma * manakov_factor
+        else:
+            raise ValueError(
+                "Either (n2, A_eff) must be provided, or mode must have gamma defined")
+
+        self._1j_gamma = fft.ifftshift(-1j * self.gamma)
+
+        #---- Recompute kappa_cm with dynamic alpha
+        beta1_v0 = fdd(self.beta, self.dw, self.pulse.v0_idx)
+        self.beta_cm = self.beta - beta1_v0 * self.w_grid
+        self._kappa_cm = self.beta_cm + 0.5j * self.alpha_array
+        self._kappa_cm = fft.ifftshift(self._kappa_cm)
+
+    def _compute_dynamic_gamma(self, n2, A_eff, lambda_ref=None):
+        """
+        Compute frequency-dependent gamma: γ(ω) = (8/9)·(ω·n₂)/(c·A_eff(ω))
+
+        This includes self-steepening implicitly for ultra-wideband simulations.
+
+        Parameters
+        ----------
+        n2 : float
+            Nonlinear refractive coefficient [m^2/W]
+        A_eff : float, array_like, or callable
+            Effective mode area [m^2]. Can be constant, array over frequency,
+            or callable function of wavelength.
+        lambda_ref : float, optional
+            Reference wavelength if A_eff is constant [m]
+
+        Returns
+        -------
+        gamma_array : ndarray
+            Frequency-dependent gamma array [1/(W*m)]
+        """
+        f_abs = self.v_grid
+        omega_abs = 2 * np.pi * f_abs
+
+        # Handle A_eff
+        if callable(A_eff):
+            lambda_grid = c / f_abs
+            A_eff_grid = A_eff(lambda_grid)
+        elif np.isscalar(A_eff):
+            A_eff_grid = np.full_like(self.v_grid, A_eff)
+        else:
+            A_eff_grid = np.asarray(A_eff)
+            assert len(A_eff_grid) == len(self.v_grid), (
+                "A_eff array must match v_grid length")
+
+        gamma_array = (omega_abs * n2) / (c * A_eff_grid)
+        return self.manakov_factor * gamma_array
+
+    def propagate(self, a_v, z, z_stop, dz, local_error, k5_v=None, cont=False):
+        """
+        Propagate 2D polarization state from z to z_stop.
+
+        Parameters
+        ----------
+        a_v : ndarray of complex, shape (2, n_points)
+            The root-power spectrum of both polarizations.
+        z : float
+            The starting point.
+        z_stop : float
+            The stopping point.
+        dz : float
+            The initial step size.
+        local_error : float
+            The relative local error of the adaptive step size algorithm.
+        k5_v : ndarray of complex, optional, shape (2, n_points)
+            The action of the nonlinear operator on the solution from the
+            preceding step. The default is ``None``.
+        cont : bool, optional
+            A flag that indicates the current step is continuous with the
+            previous. The default is ``False``.
+
+        Returns
+        -------
+        a_v : ndarray of complex, shape (2, n_points)
+            The root-power spectrum of both polarizations.
+        z : float
+            The z position in the mode.
+        dz : float
+            The step size.
+        k5_v : ndarray of complex, shape (2, n_points)
+            The nonlinear action of the 4th-order result.
+        cont : bool
+            A flag indicating that the next step may be continuous.
+        """
+        #---- Standard FFT Order (axis=1 for frequency)
+        a_v = fft.ifftshift(a_v, axis=1)
+
+        #---- Propagate
+        a_v, z, dz, k5_v, cont = super().propagate(
+            a_v, z, z_stop, dz, local_error, k5_v=k5_v, cont=cont)
+
+        #---- Monotonic Order
+        a_v = fft.fftshift(a_v, axis=1)
+        return a_v, z, dz, k5_v, cont
+
+    def estimate_step_size(self, local_error=1e-6, dz=10e-6, n=10, a_v=None, z=0, db=False):
+        """
+        Estimate the step size that yields the target local error for 2D polarization state.
+
+        Parameters
+        ----------
+        local_error : float, optional
+            The relative local error. The default is 1e-6.
+        dz : float, optional
+            An initial guess for the optimal step size. The default is 10e-6.
+        n : int, optional
+            The number of times the algorithm iteratively executes. The default
+            is to iterate 10.
+        a_v : array_like of complex, optional
+            The spectral amplitude of the pulse. Can be 1D or 2D [2, n_points].
+            The default is to use the spectral amplitude of the input pulses.
+        z : float, optional
+            The z position in the mode. The default is 0.
+        db : bool, optional
+            Debugging flag which turns on printing of intermediate results.
+
+        Returns
+        -------
+        dz : float
+            The new step size.
+        """
+        if a_v is None:
+            a_v = self._a_v  # Use the 2D array
+
+        # Ensure a_v is 2D
+        a_v = np.asarray(a_v)
+        if a_v.ndim == 1:
+            # Convert 1D to 2D (assume x-polarization, set y to zeros)
+            a_v = np.empty((2, self.n_points), dtype=complex)
+            a_v[0, :] = self.pulses[0].a_v
+            a_v[1, :] = self.pulses[1].a_v
+
+        for _ in range(n):
+            #---- Integrate by dz
+            a_RK4_v, a_RK3_v, _ = self.step(a_v, z, z + dz)
+
+            #---- Estimate the Relative Local Error (flatten for l2_error)
+            est_error = l2_error(a_RK4_v.ravel(), a_RK3_v.ravel())
+            error_ratio = (est_error/local_error)**0.25
+            if db: print("dz={:.3g},\t error={:.3g}".format(dz, est_error))
+
+            #---- Update Step Size
+            dz = dz/min(2, max(error_ratio, 0.5))
+        return dz
+
+    def step(self, a_v_2d, z, z_next, k5_v=None, cont=False):
+        """
+        Advance the 2D polarization state from z to z_next.
+
+        Parameters
+        ----------
+        a_v_2d : ndarray of complex, shape (2, n_points)
+            The root-power spectrum of both polarizations.
+        z : float
+            The starting point.
+        z_next : float
+            The next point.
+        k5_v : ndarray of complex, optional, shape (2, n_points)
+            The action of the nonlinear operator on the solution from the
+            preceding step. When included, it allows advancing the pulse with
+            one less call to the nonlinear operator. The default is ``None``.
+        cont : bool, optional
+            A flag that indicates the current step is continuous with the
+            previous, i.e. that it begins where the other ended. If ``False``,
+            the linear and nonlinear parameters will be updated before the
+            first calls to the linear and nonlinear operators. If ``True``,
+            previously calculated values will be used. The default is
+            ``False``.
+
+        Returns
+        -------
+        a_RK4_v : ndarray of complex, shape (2, n_points)
+            The 4th-order result.
+        a_RK3_v : ndarray of complex, shape (2, n_points)
+            The 3rd-order result.
+        k5_v : ndarray of complex, shape (2, n_points)
+            The nonlinear action of the 4th-order result.
+        """
+        dz = z_next - z
+
+        #---- k1
+        if self.mode.z_mode and not cont:
+            self.mode.z = z
+            if self.mode.z_linear.any: self.update_linearity()
+        ip_v = self._linear_operator(0.5*dz)
+
+        if k5_v is None:
+            if self.mode.z_nonlinear.any and not cont: self.update_nonlinearity()
+            k5_v = self._nonlinear_operator(a_v_2d)
+
+        ai_v = ip_v * a_v_2d  # into interaction picture
+        ki1_v = ip_v * k5_v  # into interaction picture
+
+        #---- k2 and k3
+        if self.mode.z_mode:
+            self.mode.z = 0.5*(z + z_next)
+            if self.mode.z_nonlinear.any: self.update_nonlinearity()
+
+        ai2_v = rk1(ai_v, ki1_v, 0.5*dz)
+        ki2_v = self._nonlinear_operator(ai2_v)
+
+        ai3_v = rk1(ai_v, ki2_v, 0.5*dz)
+        ki3_v = self._nonlinear_operator(ai3_v)
+
+        #---- k4
+        if self.mode.z_mode:
+            self.mode.z = z_next
+            if self.mode.z_linear.any:
+                self.update_linearity()
+                ip_v = self._linear_operator(0.5*dz)
+            if self.mode.z_nonlinear.any: self.update_nonlinearity()
+
+        ai4_v = rk1(ai_v, ki3_v, dz)
+        a4_v = ip_v * ai4_v  # out of interaction picture
+        k4_v = self._nonlinear_operator(a4_v)
+
+        #---- RK4 (element-wise for 2D array)
+        ai_v_scaled = ai_v + dz/6.0 * (ki1_v + 2.0*(ki2_v + ki3_v))
+        b_v = ip_v * ai_v_scaled  # out of interaction picture
+        a_RK4_v = b_v + dz/6.0 * k4_v
+
+        #---- k5
+        k5_v = self._nonlinear_operator(a_RK4_v)
+
+        #---- RK3
+        a_RK3_v = rk3(b_v, k4_v, k5_v, dz)
+        return a_RK4_v, a_RK3_v, k5_v
+
+    def _nonlinear_operator_fft_order(self, a_v_2d):
+        """
+        The action of the Manakov nonlinear operator on the 2D polarization state.
+
+        The nonlinear operator computes:
+            i·γ(ω)·ℱ{A·(R * |A|²)}
+
+        where |A|² = |Aₓ|² + |Aᵧ|² includes both self- and cross-phase modulation.
+
+        Parameters
+        ----------
+        a_v_2d : ndarray of complex, shape (2, n_points)
+            The root-power spectrum of both polarizations, in standard fft order.
+
+        Returns
+        -------
+        nl_v_2d : ndarray of complex, shape (2, n_points)
+            The nonlinear action on both polarizations, in standard fft order.
+        """
+        #---- Transform to time domain
+        a_x_t = fft.ifft(a_v_2d[0, :], fsc=self.dt)
+        a_y_t = fft.ifft(a_v_2d[1, :], fsc=self.dt)
+
+        #---- Compute total intensity (SPM + XPM)
+        I_x = abs2(a_x_t)
+        I_y = abs2(a_y_t)
+        I_total = I_x + I_y
+
+        #---- Raman convolution
+        if self.r3 is not None:
+            I_rv = fft.rfft(I_total, fsc=self.dt)
+            Ir_rv = prod(self.r3, I_rv)
+            I_total_t = fft.irfft(Ir_rv, fsc=self.dt, n=self.n_points)
+        else:
+            I_total_t = I_total
+
+        #---- Nonlinear response in time domain
+        nl_x_t = prod(a_x_t, I_total_t)
+        nl_y_t = prod(a_y_t, I_total_t)
+
+        #---- Transform back to frequency domain
+        nl_x_v = fft.fft(nl_x_t, fsc=self.dt)
+        nl_y_v = fft.fft(nl_y_t, fsc=self.dt)
+
+        #---- Apply dynamic gamma
+        nl_v_2d = np.stack([nl_x_v, nl_y_v], axis=0)
+        return prod(self._1j_gamma, nl_v_2d)
+
+    def simulate(self, z_grid, dz=None, local_error=1e-6, n_records=None, plot=None):
+        """
+        Simulate propagation of both polarizations through the optical mode.
+
+        Parameters
+        ----------
+        z_grid : float or array_like of floats
+            The total propagation distance over which to simulate, or the z
+            positions at which to solve for the pulse spectrum.
+        dz : float, optional
+            The initial step size. If ``None``, one will be estimated.
+        local_error : float, optional
+            The target relative local error. The default is 1e-6.
+        n_records : None or int, optional
+            The number of simulation points to return.
+        plot : None or string, optional
+            A flag that activates real-time visualization. Options are
+            ``"time"``, ``"frq"``, or ``"wvl"``. Only the x-polarization
+            is plotted.
+
+        Returns
+        -------
+        pulses : tuple of Pulse
+            (pulse_x_out, pulse_y_out) - The output pulses.
+        z : ndarray of float
+            The z positions at which the pulse spectrum and envelope were returned.
+        a_t : ndarray of complex, shape (n_records, 2, n_points)
+            The root-power complex envelope of both polarizations at each z position.
+        a_v : ndarray of complex, shape (n_records, 2, n_points)
+            The root-power spectrum of both polarizations at each z position.
+        """
+        #---- Z Grid
+        z_grid = np.asarray(z_grid, dtype=float)
+        if z_grid.size == 1:
+            z_grid = np.append(0.0, z_grid)
+
+        if n_records is None:
+            n_records = z_grid.size
+            z_record = z_grid
+        else:
+            assert (n_records >= 2), "The output must include atleast 2 points."
+            z_record = np.linspace(z_grid.min(), z_grid.max(), n_records)
+            z_grid = np.unique(np.append(z_grid, z_record))
+        z_idx = {z: idx for idx, z in enumerate(z_record)}
+
+        #---- Setup
+        z = z_grid[0]
+        pulse_out_x = self.pulses[0].copy()
+        pulse_out_y = self.pulses[1].copy()
+
+        # Frequency Domain (2D)
+        a_v = np.empty((n_records, 2, self.n_points), dtype=complex)
+        a_v[0, 0, :] = pulse_out_x.a_v
+        a_v[0, 1, :] = pulse_out_y.a_v
+
+        # Time Domain (2D)
+        a_t = np.empty((n_records, 2, self.n_points), dtype=complex)
+        a_t[0, 0, :] = pulse_out_x.a_t
+        a_t[0, 1, :] = pulse_out_y.a_t
+
+        # Step Size (estimate using x-polarization)
+        if dz is None:
+            # Create a 2D array with both polarizations for step estimation
+            a_v_est = np.empty((2, self.n_points), dtype=complex)
+            a_v_est[0, :] = pulse_out_x.a_v
+            a_v_est[1, :] = pulse_out_y.a_v
+            dz = self.estimate_step_size(a_v=a_v_est, z=z, local_error=local_error)
+            print("Initial Step Size:\t{:.3g}m".format(dz))
+
+        # Plotting
+        if plot is not None:
+            assert (plot in ["time","frq","wvl"]), f"'{plot=}' is unrecognized"
+            self._setup_plots(plot, pulse_out_x, z_record)
+
+        #---- Propagate
+        k5_v = None
+        cont = False
+        a_v_current = np.empty((2, self.n_points), dtype=complex)
+        a_v_current[0, :] = pulse_out_x.a_v
+        a_v_current[1, :] = pulse_out_y.a_v
+
+        for z_stop in z_grid[1:]:
+            # Step
+            (a_v_current, z, dz, k5_v, cont) = self.propagate(
+                a_v_current,
+                z, z_stop, dz,
+                local_error,
+                k5_v=k5_v,
+                cont=cont)
+
+            # Record
+            if z in z_idx:
+                idx = z_idx[z]
+                a_v[idx, 0, :] = a_v_current[0, :]
+                a_v[idx, 1, :] = a_v_current[1, :]
+
+                # Update time domain
+                pulse_out_x.a_v = a_v_current[0, :]
+                pulse_out_y.a_v = a_v_current[1, :]
+                a_t[idx, 0, :] = pulse_out_x.a_t
+                a_t[idx, 1, :] = pulse_out_y.a_t
+
+                # Plot (x-polarization only)
+                if plot is not None:
+                    self._advance_plots(plot, pulse_out_x, z)
+                    if z == z_grid[-1]:
+                        self._finish_plots(plot, pulse_out_x, a_v[:, 0, :], z_idx)
+
+        sim_res = SimulationResult(
+            pulse=(pulse_out_x, pulse_out_y), z=z_record, a_t=a_t, a_v=a_v)
+        return sim_res
+
+    def update_linearity(self, force_update=False):
+        """Update all z-dependent linear parameters (including dynamic alpha)."""
+        super().update_linearity(force_update=force_update)
+        self._kappa_cm = fft.ifftshift(self.beta_cm + 0.5j * self.alpha_array)
 
 
 # %% Multi-Mode Models
