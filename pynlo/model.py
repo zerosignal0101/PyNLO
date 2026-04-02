@@ -439,6 +439,9 @@ class Model():
         """
         dz = z_next - z
 
+        #---- Check if dadz should be skipped (subclass override)
+        skip_dadz = hasattr(self, '_skip_dadz') and self._skip_dadz()
+
         #---- k1
         if self.mode.z_mode and not cont:
             self.mode.z = z
@@ -448,7 +451,7 @@ class Model():
         if k5_v is None:
             if self.mode.z_nonlinear.any and not cont: self.update_nonlinearity()
             k5_v = self._nonlinear_operator(a_v)
-            if self.mode.z_arbitrary: k5_v += self.mode.dadz(a_v)
+            if self.mode.z_arbitrary and not skip_dadz: k5_v += self.mode.dadz(a_v)
 
         ai_v = ip_v * a_v # into interaction picture
         ki1_v = ip_v * k5_v # into interaction picture
@@ -460,11 +463,11 @@ class Model():
 
         ai2_v = rk1(ai_v, ki1_v, 0.5*dz)
         ki2_v = self._nonlinear_operator(ai2_v)
-        if self.mode.z_arbitrary: ki2_v += self.mode.dadz(ai2_v)
+        if self.mode.z_arbitrary and not skip_dadz: ki2_v += self.mode.dadz(ai2_v)
 
         ai3_v = rk1(ai_v, ki2_v, 0.5*dz)
         ki3_v = self._nonlinear_operator(ai3_v)
-        if self.mode.z_arbitrary: ki3_v += self.mode.dadz(ai3_v)
+        if self.mode.z_arbitrary and not skip_dadz: ki3_v += self.mode.dadz(ai3_v)
 
         #---- k4
         if self.mode.z_mode:
@@ -477,14 +480,14 @@ class Model():
         ai4_v = rk1(ai_v, ki3_v, dz)
         a4_v = ip_v * ai4_v # out of interaction picture
         k4_v = self._nonlinear_operator(a4_v)
-        if self.mode.z_arbitrary: k4_v += self.mode.dadz(a4_v)
+        if self.mode.z_arbitrary and not skip_dadz: k4_v += self.mode.dadz(a4_v)
 
         #---- RK4
         a_RK4_v, b_v = rk4(ai_v, ki1_v, ki2_v, ki3_v, k4_v, ip_v, dz)
 
         #---- k5
         k5_v = self._nonlinear_operator(a_RK4_v)
-        if self.mode.z_arbitrary: k5_v += self.mode.dadz(a_RK4_v)
+        if self.mode.z_arbitrary and not skip_dadz: k5_v += self.mode.dadz(a_RK4_v)
 
         #---- RK3
         a_RK3_v = rk3(b_v, k4_v, k5_v, dz)
@@ -1341,12 +1344,11 @@ class Manakov(Model):
         gamma_array : ndarray
             Frequency-dependent gamma array [1/(W*m)]
         """
-        f_abs = self.v_grid
-        omega_abs = 2 * np.pi * f_abs
+        from pynlo.utility.chi3 import n2_to_gamma
 
         # Handle A_eff
         if callable(A_eff):
-            lambda_grid = c / f_abs
+            lambda_grid = c / self.v_grid
             A_eff_grid = A_eff(lambda_grid)
         elif np.isscalar(A_eff):
             A_eff_grid = np.full_like(self.v_grid, A_eff)
@@ -1355,8 +1357,7 @@ class Manakov(Model):
             assert len(A_eff_grid) == len(self.v_grid), (
                 "A_eff array must match v_grid length")
 
-        gamma_array = (omega_abs * n2) / (c * A_eff_grid)
-        return self.manakov_factor * gamma_array
+        return self.manakov_factor * n2_to_gamma(self.v_grid, A_eff_grid, n2)
 
     def propagate(self, a_v, z, z_stop, dz, local_error, k5_v=None, cont=False):
         """
@@ -1455,89 +1456,6 @@ class Manakov(Model):
             dz = dz/min(2, max(error_ratio, 0.5))
         return dz
 
-    def step(self, a_v_2d, z, z_next, k5_v=None, cont=False):
-        """
-        Advance the 2D polarization state from z to z_next.
-
-        Parameters
-        ----------
-        a_v_2d : ndarray of complex, shape (2, n_points)
-            The root-power spectrum of both polarizations.
-        z : float
-            The starting point.
-        z_next : float
-            The next point.
-        k5_v : ndarray of complex, optional, shape (2, n_points)
-            The action of the nonlinear operator on the solution from the
-            preceding step. When included, it allows advancing the pulse with
-            one less call to the nonlinear operator. The default is ``None``.
-        cont : bool, optional
-            A flag that indicates the current step is continuous with the
-            previous, i.e. that it begins where the other ended. If ``False``,
-            the linear and nonlinear parameters will be updated before the
-            first calls to the linear and nonlinear operators. If ``True``,
-            previously calculated values will be used. The default is
-            ``False``.
-
-        Returns
-        -------
-        a_RK4_v : ndarray of complex, shape (2, n_points)
-            The 4th-order result.
-        a_RK3_v : ndarray of complex, shape (2, n_points)
-            The 3rd-order result.
-        k5_v : ndarray of complex, shape (2, n_points)
-            The nonlinear action of the 4th-order result.
-        """
-        dz = z_next - z
-
-        #---- k1
-        if self.mode.z_mode and not cont:
-            self.mode.z = z
-            if self.mode.z_linear.any: self.update_linearity()
-        ip_v = self._linear_operator(0.5*dz)
-
-        if k5_v is None:
-            if self.mode.z_nonlinear.any and not cont: self.update_nonlinearity()
-            k5_v = self._nonlinear_operator(a_v_2d)
-
-        ai_v = ip_v * a_v_2d  # into interaction picture
-        ki1_v = ip_v * k5_v  # into interaction picture
-
-        #---- k2 and k3
-        if self.mode.z_mode:
-            self.mode.z = 0.5*(z + z_next)
-            if self.mode.z_nonlinear.any: self.update_nonlinearity()
-
-        ai2_v = rk1(ai_v, ki1_v, 0.5*dz)
-        ki2_v = self._nonlinear_operator(ai2_v)
-
-        ai3_v = rk1(ai_v, ki2_v, 0.5*dz)
-        ki3_v = self._nonlinear_operator(ai3_v)
-
-        #---- k4
-        if self.mode.z_mode:
-            self.mode.z = z_next
-            if self.mode.z_linear.any:
-                self.update_linearity()
-                ip_v = self._linear_operator(0.5*dz)
-            if self.mode.z_nonlinear.any: self.update_nonlinearity()
-
-        ai4_v = rk1(ai_v, ki3_v, dz)
-        a4_v = ip_v * ai4_v  # out of interaction picture
-        k4_v = self._nonlinear_operator(a4_v)
-
-        #---- RK4 (element-wise for 2D array)
-        ai_v_scaled = ai_v + dz/6.0 * (ki1_v + 2.0*(ki2_v + ki3_v))
-        b_v = ip_v * ai_v_scaled  # out of interaction picture
-        a_RK4_v = b_v + dz/6.0 * k4_v
-
-        #---- k5
-        k5_v = self._nonlinear_operator(a_RK4_v)
-
-        #---- RK3
-        a_RK3_v = rk3(b_v, k4_v, k5_v, dz)
-        return a_RK4_v, a_RK3_v, k5_v
-
     #---- Operators
     def _linear_operator_fft_order(self, dz):
         """
@@ -1552,9 +1470,17 @@ class Manakov(Model):
         Returns
         -------
         ndarray of complex
+            Linear operator, broadcastable to 2D array [2, n_points].
 
         """
-        return linear_operator(self._kappa_cm, dz)
+        # Reshape to [1, n_points] for broadcasting with [2, n_points]
+        kappa_cm_reshaped = self._kappa_cm.reshape(1, -1)
+        return linear_operator(kappa_cm_reshaped, dz)
+
+    #---- Manakov does NOT support arbitrary dadz response
+    def _skip_dadz(self):
+        """Override to indicate Manakov doesn't support dadz."""
+        return True
 
     def _nonlinear_operator_fft_order(self, a_v_2d):
         """
