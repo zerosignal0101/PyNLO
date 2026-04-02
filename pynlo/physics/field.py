@@ -83,13 +83,31 @@ class FieldState:
         if self.a_v.shape != expected_shape:
             raise ValueError(f"Expected shape {expected_shape}, got {self.a_v.shape}")
 
-    def _to_fft_order(self, a_v: np.ndarray) -> np.ndarray:
+    def _to_fft_order(self, a_v) -> np.ndarray:
         """Convert from monotonic to FFT order."""
+        # Check if this is a CuPy array
+        try:
+            import cupy as cp
+            if isinstance(a_v, cp.ndarray):
+                return cp.fft.ifftshift(a_v, axes=-1)
+        except ImportError:
+            pass
+
+        # Default to NumPy/mkl_fft
         from pynlo.utility import fft
         return fft.ifftshift(a_v, axis=-1)
 
-    def _to_monotonic_order(self, a_v: np.ndarray) -> np.ndarray:
+    def _to_monotonic_order(self, a_v) -> np.ndarray:
         """Convert from FFT to monotonic order."""
+        # Check if this is a CuPy array
+        try:
+            import cupy as cp
+            if isinstance(a_v, cp.ndarray):
+                return cp.fft.fftshift(a_v, axes=-1)
+        except ImportError:
+            pass
+
+        # Default to NumPy/mkl_fft
         from pynlo.utility import fft
         return fft.fftshift(a_v, axis=-1)
 

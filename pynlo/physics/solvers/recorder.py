@@ -130,16 +130,31 @@ class SpectralRecorder:
     def finalize(self) -> SimulationResult:
         """Return recorded results."""
         from pynlo.results import SimulationResult
+        import numpy as np
 
         if self._pre_allocated:
             z = self._z[:self._idx]
             a_v = self._a_v[:self._idx]
         else:
-            import numpy as np
             z = np.array(self._z) if len(self._z) > 0 else np.array([])
             if len(self._a_v) > 0:
-                a_v = np.stack([ctx.array.to_host(x) if self.copy_to_host else x
-                               for x in self._a_v])
+                # Arrays are already in host format if copy_to_host=True was used
+                # Otherwise they're still on device
+                if self.copy_to_host:
+                    a_v = np.stack(self._a_v)
+                else:
+                    # For GPU arrays, convert to numpy for the result
+                    a_v_list = []
+                    try:
+                        import cupy as cp
+                        for x in self._a_v:
+                            if isinstance(x, cp.ndarray):
+                                a_v_list.append(cp.asnumpy(x))
+                            else:
+                                a_v_list.append(x)
+                    except ImportError:
+                        a_v_list = self._a_v
+                    a_v = np.stack(a_v_list)
             else:
                 a_v = np.array([])
 
@@ -221,19 +236,41 @@ class FullRecorder:
     def finalize(self) -> SimulationResult:
         """Return recorded results."""
         from pynlo.results import SimulationResult
+        import numpy as np
 
         if self._pre_allocated:
             z = self._z[:self._idx]
             a_v = self._a_v[:self._idx]
             a_t = self._a_t[:self._idx]
         else:
-            import numpy as np
             z = np.array(self._z) if len(self._z) > 0 else np.array([])
             if len(self._a_v) > 0:
-                a_v = np.stack([ctx.array.to_host(x) if self.copy_to_host else x
-                               for x in self._a_v])
-                a_t = np.stack([ctx.array.to_host(x) if self.copy_to_host else x
-                               for x in self._a_t])
+                # Arrays are already in host format if copy_to_host=True was used
+                # Otherwise they're still on device
+                if self.copy_to_host:
+                    a_v = np.stack(self._a_v)
+                    a_t = np.stack(self._a_t)
+                else:
+                    # For GPU arrays, convert to numpy for the result
+                    try:
+                        import cupy as cp
+                        a_v_list = []
+                        a_t_list = []
+                        for x in self._a_v:
+                            if isinstance(x, cp.ndarray):
+                                a_v_list.append(cp.asnumpy(x))
+                            else:
+                                a_v_list.append(x)
+                        for x in self._a_t:
+                            if isinstance(x, cp.ndarray):
+                                a_t_list.append(cp.asnumpy(x))
+                            else:
+                                a_t_list.append(x)
+                        a_v = np.stack(a_v_list)
+                        a_t = np.stack(a_t_list)
+                    except ImportError:
+                        a_v = np.stack(self._a_v)
+                        a_t = np.stack(self._a_t)
             else:
                 a_v = np.array([])
                 a_t = np.array([])
