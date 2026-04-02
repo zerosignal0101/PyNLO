@@ -139,14 +139,16 @@ class FieldState:
         return fft.fftshift(a_t, axis=-1)
 
     def copy(self) -> 'FieldState':
-        """Create a copy of the field state."""
-        return FieldState(
-            grid=self.grid,
-            a_v=self.a_v.copy(),
-            n_comp=self.n_comp,
-            labels=self.labels,
-            metadata=self.metadata.copy(),
-        )
+        """Create a copy of the field state without re-converting order."""
+        # Create a new FieldState without going through __post_init__
+        # to avoid double-conversion of FFT order
+        new_state = object.__new__(FieldState)
+        new_state.grid = self.grid
+        new_state.a_v = self.a_v.copy()  # Already in FFT order
+        new_state.n_comp = self.n_comp
+        new_state.labels = self.labels
+        new_state.metadata = self.metadata.copy()
+        return new_state
 
     def normalize_energy(self, target_energy: float) -> None:
         """

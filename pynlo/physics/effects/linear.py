@@ -22,7 +22,7 @@ class LinearOperatorImpl:
     Parameters
     ----------
     kappa_cm : array
-        Combined propagation constant (beta + i*alpha/2) in 1/cm.
+        Combined propagation constant (beta + i*alpha/2) in 1/m.
         Should be in FFT order.
     ctx : ComputeContext
         Compute context.
@@ -48,9 +48,8 @@ class LinearOperatorImpl:
             The linear half-step operator (multiplicative factor).
 
         """
-        # Convert dz from m to cm for kappa_cm units
-        dz_cm = dz * 100.0
-        return self.ctx.array.exp(-1j * self.kappa_cm * dz_cm / 2)
+        # kappa_cm is in 1/m, dz is in m, so no conversion needed
+        return self.ctx.array.exp(-1j * self.kappa_cm * dz / 2)
 
     def full_step(self, dz: float) -> Any:
         """
@@ -67,6 +66,5 @@ class LinearOperatorImpl:
             The linear full-step operator.
 
         """
-        # Convert dz from m to cm for kappa_cm units
-        dz_cm = dz * 100.0
-        return self.ctx.array.exp(-1j * self.kappa_cm * dz_cm)
+        # kappa_cm is in 1/m, dz is in m, so no conversion needed
+        return self.ctx.array.exp(-1j * self.kappa_cm * dz)

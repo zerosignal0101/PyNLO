@@ -112,13 +112,13 @@ class RK4IPStepper:
 
         # Use cached k5 if available (continuous step)
         if cache is not None and cache.k5 is not None:
-            ki1 = u_half * cache.k5  # Into interaction picture
-            k5_prev = cache.k5
+            k5 = cache.k5  # N(a_v) from previous step, in lab frame
         else:
-            ki1 = u_half * self.equation.nonlinear.evaluate(
+            k5 = self.equation.nonlinear.evaluate(
                 a_v, snapshot_start, self.equation.grid, ctx
-            )
-            k5_prev = None
+            )  # N(a_v) in lab frame
+        # Transform to interaction picture: ki1 = ip_v * N(a_v)
+        ki1 = u_half * k5
 
         #---- k2: First half step
         z_half = z + dz / 2

@@ -60,12 +60,16 @@ class ScalarNLSEquation:
         grid : Grid
             The frequency/time grid.
         beta_cm : array
-            Propagation constants (in 1/cm) at each frequency.
+            Propagation constants in comoving frame (in 1/m) at each frequency.
             Should be in monotonic order (will be converted to FFT order).
-        gamma : float, optional
+            This should already include the comoving frame transformation:
+            beta_cm = beta - beta1 * w_grid where beta1 is the group velocity
+            at the reference frequency.
+        gamma : float or array, optional
             Nonlinear parameter (in 1/(W*m)). Default is 0.
+            If an array, should be the same length as grid.v_grid.
         alpha_cm : array, optional
-            Loss coefficients (in 1/cm). Default is None (no loss).
+            Loss coefficients (in 1/m). Default is None (no loss).
         r3 : array, optional
             Raman response in frequency domain. Default is None.
         ctx : ComputeContext, optional
@@ -98,20 +102,39 @@ class ScalarNLSEquation:
         # Convert to FFT order for internal use
         kappa_cm_fft = ctx.fft.ifftshift(kappa_cm)
 
+        # Convert gamma to FFT order if it's an array
+        # (for pointwise application in frequency domain)
+        gamma_array = ctx.array.asarray(gamma)
+        if hasattr(gamma_array, 'shape') and len(gamma_array.shape) > 0:
+            # gamma is an array - convert to FFT order
+            gamma_fft = ctx.fft.ifftshift(gamma_array)
+        else:
+            # gamma is a scalar - no conversion needed
+            gamma_fft = gamma_array
+
         # Create linear operator
         from pynlo.physics.effects import LinearOperatorImpl
         linear = LinearOperatorImpl(kappa_cm_fft, ctx)
 
         # Create nonlinear effect
         if r3 is not None:
-            r3_fft = ctx.fft.ifftshift(r3)
+            # Check if r3 is already in rfft domain (n//2+1 points)
+            # This is the case when using chi3.raman directly
+            r3_array = ctx.array.asarray(r3)
+            if r3_array.shape[-1] == grid.n // 2 + 1:
+                # r3 is already in rfft domain, no shift needed
+                r3_fft = r3_array
+            else:
+                # r3 is in full grid size, convert to FFT order
+                r3_fft = ctx.fft.ifftshift(r3_array)
             from pynlo.physics.effects import ScalarKerrRamanEffect
-            nonlinear = ScalarKerrRamanEffect(gamma, r3_fft)
+            nonlinear = ScalarKerrRamanEffect(gamma_fft, r3_fft)
         else:
             from pynlo.physics.effects import ScalarKerrEffect
-            nonlinear = ScalarKerrEffect(gamma)
+            nonlinear = ScalarKerrEffect(gamma_fft)
 
         # Create constant medium profile
+        # Note: use original gamma (monotonic) for the profile
         from pynlo.physics.medium import ConstantMediumProfile
         medium = ConstantMediumProfile(beta_cm, alpha_cm, gamma, r3)
 

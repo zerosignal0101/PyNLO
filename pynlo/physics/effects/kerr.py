@@ -6,6 +6,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+import numpy as np
+
 if TYPE_CHECKING:
     from pynlo.backends import ComputeContext
     from pynlo.physics import Grid
@@ -18,13 +20,17 @@ class ScalarKerrEffect:
 
     Parameters
     ----------
-    gamma : float
+    gamma : float or array
         Nonlinear parameter (in 1/(W*m)).
+        If an array, it should be in FFT order (for direct multiplication in frequency domain).
 
     """
 
     def __init__(self, gamma: float):
         self.gamma = gamma
+        # Store gamma in FFT order for direct multiplication with nl_v
+        # If gamma is a scalar, no conversion needed
+        # If gamma is an array, it should already be in FFT order
 
     def evaluate(
         self,
@@ -42,7 +48,7 @@ class ScalarKerrEffect:
         a_v : array
             Field in FFT order.
         snapshot : MediumSnapshot
-            Medium properties (gamma may be overridden from this).
+            Medium properties (gamma may be overridden from this if z-dependent).
         grid : Grid
             The frequency/time grid.
         ctx : ComputeContext
@@ -56,8 +62,27 @@ class ScalarKerrEffect:
             The action of the Kerr nonlinear operator in frequency domain.
 
         """
-        # Get gamma from snapshot if available, otherwise use initialization value
-        gamma = snapshot.gamma if hasattr(snapshot, 'gamma') and snapshot.gamma != 0 else self.gamma
+        # Get gamma from snapshot if z-dependent, otherwise use initialization value
+        if hasattr(snapshot, 'gamma') and snapshot.gamma is not None:
+            # Check if snapshot gamma is z-dependent (differs from init gamma)
+            init_gamma = self.gamma
+            # For scalar gamma, check if values differ
+            if np.isscalar(init_gamma) and np.isscalar(snapshot.gamma):
+                if snapshot.gamma != init_gamma:
+                    # Z-dependent gamma - convert to FFT order
+                    gamma_array = ctx.array.asarray(snapshot.gamma)
+                    if hasattr(gamma_array, 'shape') and len(gamma_array.shape) > 0:
+                        gamma = ctx.fft.ifftshift(gamma_array)
+                    else:
+                        gamma = gamma_array
+                else:
+                    # Same as init, use init gamma (already in right order)
+                    gamma = init_gamma
+            else:
+                # Array gamma - use init gamma (already in FFT order)
+                gamma = init_gamma
+        else:
+            gamma = self.gamma
 
         # IFFT to time domain
         a_t = ctx.fft.ifft(a_v, axis=-1, norm_scale=grid.dt, out=out)
@@ -126,8 +151,30 @@ class ScalarKerrRamanEffect:
 
         """
         # Get gamma and Raman from snapshot or initialization
-        gamma = snapshot.gamma if hasattr(snapshot, 'gamma') and snapshot.gamma != 0 else self.gamma
-        r3 = snapshot.r3 if snapshot.r3 is not None else self._r3_static
+        if hasattr(snapshot, 'gamma') and snapshot.gamma is not None:
+            # Check if snapshot gamma is z-dependent (differs from init gamma)
+            init_gamma = self.gamma
+            # For scalar gamma, check if values differ
+            if np.isscalar(init_gamma) and np.isscalar(snapshot.gamma):
+                if snapshot.gamma != init_gamma:
+                    # Z-dependent gamma - convert to FFT order
+                    gamma_array = ctx.array.asarray(snapshot.gamma)
+                    if hasattr(gamma_array, 'shape') and len(gamma_array.shape) > 0:
+                        gamma = ctx.fft.ifftshift(gamma_array)
+                    else:
+                        gamma = gamma_array
+                else:
+                    # Same as init, use init gamma (already in right order)
+                    gamma = init_gamma
+            else:
+                # Array gamma - use init gamma (already in FFT order)
+                gamma = init_gamma
+        else:
+            gamma = self.gamma
+        if hasattr(snapshot, 'r3') and snapshot.r3 is not None:
+            r3 = snapshot.r3
+        else:
+            r3 = self._r3_static
 
         # IFFT to time domain
         a_t = ctx.fft.ifft(a_v, axis=-1, norm_scale=grid.dt, out=out)
