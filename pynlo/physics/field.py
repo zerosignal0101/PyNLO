@@ -3,25 +3,20 @@
 Field state representation for propagation.
 
 """
+from __future__ import annotations
 
-__all__ = ["FieldState"]
+__all__ = ["FieldState", "from_pulse", "to_pulse"]
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Protocol, Any, Tuple
 
 import numpy as np
 
 from pynlo.physics.grid import Grid
 
 if TYPE_CHECKING:
-    from typing import Any, Tuple
-
-
-class ComputeContext(Protocol):
-    """Protocol for compute context providing backend operations."""
-    array: Any
-    fft: Any
-    device: str
+    from pynlo.backends import ComputeContext
+    from pynlo.light import Pulse
 
 
 @dataclass
@@ -57,7 +52,14 @@ class FieldState:
 
     def __post_init__(self):
         """Ensure a_v is in FFT order and has correct shape."""
-        self.a_v = np.asarray(self.a_v, dtype=np.complex128)
+        # Check if already a numpy/cupy array or convert
+        if hasattr(self.a_v, '__array__') and hasattr(self.a_v, 'dtype'):
+            # Already an array (numpy or cupy)
+            if self.a_v.dtype != np.complex128:
+                self.a_v = self.a_v.astype(np.complex128)
+        else:
+            # Convert to complex array
+            self.a_v = np.asarray(self.a_v, dtype=np.complex128)
 
         # Determine if input is monotonic or FFT order
         # (Assume monotonic if user passes 1D for scalar)

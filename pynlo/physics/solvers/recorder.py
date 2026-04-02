@@ -1,0 +1,246 @@
+# -*- coding: utf-8 -*-
+"""
+Recording functionality for propagation simulations.
+"""
+from __future__ import annotations
+
+from typing import Protocol, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from pynlo.backends import ComputeContext
+    from pynlo.physics import Grid, FieldState
+    from pynlo.results import SimulationResult
+
+
+class Recorder(Protocol):
+    """
+    Protocol for recording simulation results.
+
+    """
+
+    def initialize(self, n_records: int, grid: Grid) -> None:
+        """
+        Initialize storage for recording.
+
+        Parameters
+        ----------
+        n_records : int
+            Expected number of records.
+        grid : Grid
+            The simulation grid.
+
+        """
+        ...
+
+    def record(
+        self,
+        z: float,
+        state: FieldState,
+        ctx: ComputeContext,
+    ) -> None:
+        """
+        Record field state at current z-position.
+
+        Parameters
+        ----------
+        z : float
+            Current propagation distance.
+        state : FieldState
+            Current field state.
+        ctx : ComputeContext
+            Compute context for backend operations.
+
+        """
+        ...
+
+    def finalize(self) -> SimulationResult:
+        """
+        Finalize recording and return results.
+
+        Returns
+        -------
+        SimulationResult
+            The recorded simulation results.
+
+        """
+        ...
+
+
+class SpectralRecorder:
+    """
+    Recorder that stores only spectral data (a_v).
+
+    More memory-efficient when only spectral evolution is needed.
+
+    Parameters
+    ----------
+    device : str, optional
+        Storage device ("cpu" or "gpu"). Default is "cpu".
+    copy_to_host : bool, optional
+        Whether to copy arrays to host memory. Default is True.
+
+    """
+
+    def __init__(self, device: str = "cpu", copy_to_host: bool = True):
+        self.device = device
+        self.copy_to_host = copy_to_host
+        self._z = []
+        self._a_v = []
+        self._grid = None
+
+    def initialize(self, n_records: int, grid: Grid) -> None:
+        """Initialize recording storage."""
+        self._grid = grid
+        # Pre-allocate if possible (for CPU)
+        if self.device == "cpu" and self.copy_to_host:
+            import numpy as np
+            shape = (n_records, grid.n)
+            self._z = np.zeros(n_records)
+            self._a_v = np.zeros(shape, dtype=np.complex128)
+            self._idx = 0
+            self._pre_allocated = True
+        else:
+            self._z = []
+            self._a_v = []
+            self._pre_allocated = False
+
+    def record(
+        self,
+        z: float,
+        state: FieldState,
+        ctx: ComputeContext,
+    ) -> None:
+        """Record spectral field at current z."""
+        a_v = state.a_v  # Already in FFT order
+
+        if self._pre_allocated:
+            self._z[self._idx] = z
+            self._a_v[self._idx] = ctx.array.to_host(a_v) if self.copy_to_host else a_v
+            self._idx += 1
+        else:
+            if self.copy_to_host:
+                z_val = float(z) if not isinstance(z, float) else z
+                a_v_host = ctx.array.to_host(a_v)
+                self._z.append(z_val)
+                self._a_v.append(a_v_host)
+            else:
+                self._z.append(z)
+                self._a_v.append(a_v)
+
+    def finalize(self) -> SimulationResult:
+        """Return recorded results."""
+        from pynlo.results import SimulationResult
+
+        if self._pre_allocated:
+            z = self._z[:self._idx]
+            a_v = self._a_v[:self._idx]
+        else:
+            import numpy as np
+            z = np.array(self._z) if len(self._z) > 0 else np.array([])
+            if len(self._a_v) > 0:
+                a_v = np.stack([ctx.array.to_host(x) if self.copy_to_host else x
+                               for x in self._a_v])
+            else:
+                a_v = np.array([])
+
+        return SimulationResult(
+            z=z,
+            a_v=a_v,
+            a_t=None,
+            metadata={"recorder": "SpectralRecorder", "device": self.device},
+        )
+
+
+class FullRecorder:
+    """
+    Recorder that stores both spectral (a_v) and time (a_t) data.
+
+    Parameters
+    ----------
+    device : str, optional
+        Storage device ("cpu" or "gpu"). Default is "cpu".
+    copy_to_host : bool, optional
+        Whether to copy arrays to host memory. Default is True.
+
+    """
+
+    def __init__(self, device: str = "cpu", copy_to_host: bool = True):
+        self.device = device
+        self.copy_to_host = copy_to_host
+        self._z = []
+        self._a_v = []
+        self._a_t = []
+        self._grid = None
+
+    def initialize(self, n_records: int, grid: Grid) -> None:
+        """Initialize recording storage."""
+        self._grid = grid
+        # Pre-allocate if possible (for CPU)
+        if self.device == "cpu" and self.copy_to_host:
+            import numpy as np
+            shape = (n_records, grid.n)
+            self._z = np.zeros(n_records)
+            self._a_v = np.zeros(shape, dtype=np.complex128)
+            self._a_t = np.zeros(shape, dtype=np.complex128)
+            self._idx = 0
+            self._pre_allocated = True
+        else:
+            self._z = []
+            self._a_v = []
+            self._a_t = []
+            self._pre_allocated = False
+
+    def record(
+        self,
+        z: float,
+        state: FieldState,
+        ctx: ComputeContext,
+    ) -> None:
+        """Record both spectral and time fields at current z."""
+        a_v = state.a_v  # Already in FFT order
+        a_t = state.to_time(ctx)
+
+        if self._pre_allocated:
+            self._z[self._idx] = z
+            self._a_v[self._idx] = ctx.array.to_host(a_v) if self.copy_to_host else a_v
+            self._a_t[self._idx] = ctx.array.to_host(a_t) if self.copy_to_host else a_t
+            self._idx += 1
+        else:
+            if self.copy_to_host:
+                z_val = float(z) if not isinstance(z, float) else z
+                a_v_host = ctx.array.to_host(a_v)
+                a_t_host = ctx.array.to_host(a_t)
+                self._z.append(z_val)
+                self._a_v.append(a_v_host)
+                self._a_t.append(a_t_host)
+            else:
+                self._z.append(z)
+                self._a_v.append(a_v)
+                self._a_t.append(a_t)
+
+    def finalize(self) -> SimulationResult:
+        """Return recorded results."""
+        from pynlo.results import SimulationResult
+
+        if self._pre_allocated:
+            z = self._z[:self._idx]
+            a_v = self._a_v[:self._idx]
+            a_t = self._a_t[:self._idx]
+        else:
+            import numpy as np
+            z = np.array(self._z) if len(self._z) > 0 else np.array([])
+            if len(self._a_v) > 0:
+                a_v = np.stack([ctx.array.to_host(x) if self.copy_to_host else x
+                               for x in self._a_v])
+                a_t = np.stack([ctx.array.to_host(x) if self.copy_to_host else x
+                               for x in self._a_t])
+            else:
+                a_v = np.array([])
+                a_t = np.array([])
+
+        return SimulationResult(
+            z=z,
+            a_v=a_v,
+            a_t=a_t,
+            metadata={"recorder": "FullRecorder", "device": self.device},
+        )
