@@ -11,6 +11,7 @@ __all__ = ["Model", "NLSE", "UPE", "Manakov"]
 
 import collections
 import warnings
+import time
 
 import numpy as np
 from scipy.constants import c, pi
@@ -1684,6 +1685,11 @@ class Manakov(Model):
         a_v_current[0, :] = pulse_out_x.a_v
         a_v_current[1, :] = pulse_out_y.a_v
 
+        # Progress tracking
+        start_time = time.time()
+        last_progress = 0
+        n_steps = 0
+
         for z_stop in z_grid[1:]:
             # Step
             (a_v_current, z, dz, k5_v, cont) = self.propagate(
@@ -1692,6 +1698,14 @@ class Manakov(Model):
                 local_error,
                 k5_v=k5_v,
                 cont=cont)
+            n_steps += 1
+
+            # Progress output (every 20 steps or when recording)
+            if n_steps - last_progress >= 20 or z in z_idx:
+                progress = 100.0 * z / z_grid[-1]
+                elapsed = time.time() - start_time
+                print(f"Progress: {progress:.1f}% (z={z/1000:.2f}km), steps={n_steps}, dz={dz:.1f}m, time={elapsed:.1f}s")
+                last_progress = n_steps
 
             # Record
             if z in z_idx:
