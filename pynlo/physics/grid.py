@@ -89,7 +89,7 @@ class Grid:
 
         # 2. 计算参考频率 (v_ref) 并调整到 dv 的整数倍
         v_ref = (v_min + v_max) / 2.0
-        ref_idx = round(v_ref / dv)
+        ref_idx = int(v_ref / dv + 0.5)  # Use +0.5 to round .5 up, not banker's rounding
         v_ref = ref_idx * dv
 
         # 3. 生成以 v_ref 为中心的频率网格
@@ -102,17 +102,15 @@ class Grid:
         # 5. 生成时间网格 (以 0 为中心)
         t_grid = dt * (np.arange(n) - n // 2)
 
-        # 6. 处理共动框架参考频率 v_comoving_grid
-        v_comoving_exact = v_comoving  # 保存原始值
+        # 6. 处理共动框架网格参考频率 v_comoving_grid
         if v_comoving is None:
-            v_comoving = v_grid[n // 2]
-            v_comoving_exact = v_comoving  # 如果未提供，使用网格中心值
+            v_comoving_grid = v_grid[n // 2]
             v_comoving_idx = n // 2
         else:
-            # 找到 v_grid 中最接近 v_comoving_grid 的索引
+            # 找到 v_grid 中最接近 v_comoving 的索引
             v_comoving_idx = int(np.argmin(np.abs(v_grid - v_comoving)))
             # 将 v_comoving_grid 调整为该网格点的值
-            v_comoving = v_grid[v_comoving_idx]
+            v_comoving_grid = v_grid[v_comoving_idx]
 
         return cls(
             n=int(n),
@@ -121,7 +119,7 @@ class Grid:
             dv=float(dv),
             dt=float(dt),
             v_ref=float(v_ref),
-            v_comoving_grid=float(v_comoving),
+            v_comoving_grid=float(v_comoving_grid),
             v_comoving_idx=v_comoving_idx,
-            v_comoving_exact=float(v_comoving_exact),
+            v_comoving_exact=float(v_comoving),
         )
