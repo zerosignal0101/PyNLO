@@ -59,7 +59,7 @@ print("Compression Length \t= {:.3g} m".format(L_0))
 # Helper function to setup equation
 def setup_nlse(pulse, beta_n, gamma_val, raman=None):
     """Setup NLSE equation from pulse and mode parameters."""
-    beta_w = ut.taylor_series(2*pi*pulse.grid.v0, beta_n)(2*pi*pulse.grid.v_grid)
+    beta_w = ut.taylor_series(2 * pi * pulse.grid.v_comoving_grid, beta_n)(2 * pi * pulse.grid.v_grid)
 
     # Comoving frame
     def fdd(f, dx, idx):
@@ -70,7 +70,7 @@ def setup_nlse(pulse, beta_n, gamma_val, raman=None):
         return (f[idx+1] - f[idx-1]) / (2*dx)
 
     dw = 2*pi * pulse.grid.dv
-    beta1_v0 = fdd(beta_w, dw, pulse.grid.v0_idx)
+    beta1_v0 = fdd(beta_w, dw, pulse.grid.v_comoving_idx)
     w_grid = 2*pi*pulse.grid.v_grid
     beta_comoving = beta_w - beta1_v0 * w_grid
 

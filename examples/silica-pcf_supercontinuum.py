@@ -57,7 +57,7 @@ beta_n[8] = -2.5495e-15 * 1e-12**8/1e3   # -2.5495e-15 ps**8 / km
 beta_n[9] = 3.0524e-18 * 1e-12**9/1e3    # 3.0524e-18 ps**9 / km
 beta_n[10] = -1.7140e-21 * 1e-12**10/1e3 # -1.7140e-21 ps**10 / km
 
-beta_w = ut.taylor_series(2*pi*pulse.grid.v0, beta_n)(2*pi*pulse.grid.v_grid)
+beta_w = ut.taylor_series(2 * pi * pulse.grid.v_comoving_grid, beta_n)(2 * pi * pulse.grid.v_grid)
 
 #---- Raman effect
 r_weights = [0.245*(1-0.21), 12.2e-15, 32e-15] # resonant contribution
@@ -74,7 +74,7 @@ def fdd(f, dx, idx):
     return (f[idx+1] - f[idx-1]) / (2*dx)
 
 dw = 2*pi * pulse.grid.dv
-beta1_v0 = fdd(beta_w, dw, pulse.grid.v0_idx)
+beta1_v0 = fdd(beta_w, dw, pulse.grid.v_comoving_idx)
 w_grid_new = 2*pi*pulse.grid.v_grid
 beta_comoving = beta_w - beta1_v0 * w_grid_new
 

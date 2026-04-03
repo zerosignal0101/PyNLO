@@ -36,7 +36,7 @@ def gamma_to_g3(v_grid, gamma, t_shock=None):
         The effective nonlinear parameter.
     t_shock : float, optional
         The characteristic time scale of optical shock formation. This
-        time scale is typically equal to ``1/(2*pi*v0)``, where `v0` is the
+        time scale is typically equal to ``1/(2*pi*v_comoving_grid)``, where `v_comoving_grid` is the
         frequency at which `gamma` is defined, but it may also contain
         corrections to `gamma` due to the frequency dependence of the optical
         mode. This parameter is only valid if `gamma` is given at a single

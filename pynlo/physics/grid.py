@@ -37,10 +37,13 @@ class Grid:
         Time grid step size [s].
     v_ref : float
         Reference frequency (central frequency) [Hz].
-    v0 : float
-        Comoving-frame reference frequency [Hz].
-    v0_idx : int
+    v_comoving_grid : float
+        Comoving-frame reference frequency (snapped to grid) [Hz].
+    v_comoving_idx : int
         Array index of the comoving frame reference frequency.
+    v_comoving_exact : float
+        Original reference frequency (before snapping to grid) [Hz].
+        Useful for Taylor series expansion which needs the exact center frequency.
 
     """
     n: int
@@ -49,8 +52,9 @@ class Grid:
     dv: float
     dt: float
     v_ref: float
-    v0: float
-    v0_idx: int
+    v_comoving_grid: float
+    v_comoving_idx: int
+    v_comoving_exact: float
 
     @classmethod
     def create(
@@ -58,7 +62,7 @@ class Grid:
         n: int,
         v_min: float,
         v_max: float,
-        v0: float | None = None,
+        v_comoving: float | None = None,
     ) -> 'Grid':
         """
         Create a grid from frequency range specification.
@@ -71,7 +75,7 @@ class Grid:
             Minimum frequency [Hz] (target, may be adjusted for centering).
         v_max : float
             Maximum frequency [Hz] (target, may be adjusted for centering).
-        v0 : float, optional
+        v_comoving : float, optional
             Comoving-frame reference frequency. Default is center frequency.
 
         Returns
@@ -98,15 +102,17 @@ class Grid:
         # 5. 生成时间网格 (以 0 为中心)
         t_grid = dt * (np.arange(n) - n // 2)
 
-        # 6. 处理共动框架参考频率 v0
-        if v0 is None:
-            v0 = v_grid[n // 2]
-            v0_idx = n // 2
+        # 6. 处理共动框架参考频率 v_comoving_grid
+        v_comoving_exact = v_comoving  # 保存原始值
+        if v_comoving is None:
+            v_comoving = v_grid[n // 2]
+            v_comoving_exact = v_comoving  # 如果未提供，使用网格中心值
+            v_comoving_idx = n // 2
         else:
-            # 找到 v_grid 中最接近 v0 的索引
-            v0_idx = int(np.argmin(np.abs(v_grid - v0)))
-            # 将 v0 调整为该网格点的值
-            v0 = v_grid[v0_idx]
+            # 找到 v_grid 中最接近 v_comoving_grid 的索引
+            v_comoving_idx = int(np.argmin(np.abs(v_grid - v_comoving)))
+            # 将 v_comoving_grid 调整为该网格点的值
+            v_comoving = v_grid[v_comoving_idx]
 
         return cls(
             n=int(n),
@@ -115,6 +121,7 @@ class Grid:
             dv=float(dv),
             dt=float(dt),
             v_ref=float(v_ref),
-            v0=float(v0),
-            v0_idx=v0_idx,
+            v_comoving_grid=float(v_comoving),
+            v_comoving_idx=v_comoving_idx,
+            v_comoving_exact=float(v_comoving_exact),
         )

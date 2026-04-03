@@ -249,7 +249,7 @@ def test_frequency_coordinates():
     print(f"  v_grid range: [{v_grid.min():.3e}, {v_grid.max():.3e}] Hz")
     print(f"  t_grid range: [{t_grid.min():.3e}, {t_grid.max():.3e}] s")
 
-    # Create a pulse at v0 (center frequency)
+    # Create a pulse at v_comoving_grid (center frequency)
     v0 = v_ref
     v0_idx = np.argmin(np.abs(v_grid - v0))
     print(f"\nComoving frame reference:")
@@ -257,7 +257,7 @@ def test_frequency_coordinates():
     print(f"  v0_idx = {v0_idx}")
 
     # Create Gaussian pulse in frequency domain first (more intuitive for coordinate test)
-    # The pulse is centered at v0
+    # The pulse is centered at v_comoving_grid
     v_fwhm = 10e12  # 10 THz bandwidth
     sigma_v = v_fwhm / (2 * np.sqrt(2 * np.log(2)))
     p_v = 2**(-((v_grid - v0) / sigma_v)**2)

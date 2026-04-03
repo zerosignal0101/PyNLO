@@ -169,8 +169,8 @@ def g2_sfg(v0, v_grid, n_eff, a_eff, chi2_eff):
     vc_idx = np.argmin(np.abs(v_grid - (v_grid.min() + v0))) # crossover point
 
     g2_in_v0 = np.interp(v0, v_grid, g2_in)
-    g2_in_sf = np.interp(v_grid - v0, v_grid, g2_in) # input to sum (out = in + v0)
-    g2_in_df = np.interp(v_grid + v0, v_grid, g2_in) # input to diff (out = in - v0)
+    g2_in_sf = np.interp(v_grid - v0, v_grid, g2_in) # input to sum (out = in + v_comoving_grid)
+    g2_in_df = np.interp(v_grid + v0, v_grid, g2_in) # input to diff (out = in - v_comoving_grid)
 
     # Fundamental (DFG)
     g2_sf = g2_out * g2_in_sf * g2_in_v0

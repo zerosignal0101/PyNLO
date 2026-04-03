@@ -125,7 +125,7 @@ through periodic domain inversions.
 ctx = get_numpy_context()
 grid = pulse.grid
 
-# Compute beta1 at v0 for comoving frame transformation
+# Compute beta1 at v_comoving_grid for comoving frame transformation
 dw = 2*pi * grid.dv
 def fdd(f, dx, idx):
     if idx == f.size - 1:
@@ -134,7 +134,7 @@ def fdd(f, dx, idx):
         return (-3*f[idx] + 4*f[idx+1] - f[idx+2]) / (2*dx)
     return (f[idx+1] - f[idx-1]) / (2*dx)
 
-beta1_v0 = fdd(beta, dw, grid.v0_idx)
+beta1_v0 = fdd(beta, dw, grid.v_comoving_idx)
 
 # Comoving frame transformation
 w_grid = 2*pi*grid.v_grid

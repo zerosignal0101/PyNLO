@@ -47,9 +47,9 @@ cw = create_cw(n_points, v_min, v_max, v0, p_avg)
 grid = cw.grid
 
 # Index of the fundamental
-idx_fn = grid.v0_idx
+idx_fn = grid.v_comoving_idx
 # Index of the second harmonic
-idx_sh = np.abs(grid.v_grid - 2*grid.v0).argmin()
+idx_sh = np.abs(grid.v_grid - 2 * grid.v_comoving_grid).argmin()
 
 
 # %% Mode Properties
@@ -89,13 +89,13 @@ n_n[0] = 2.14
 n_n[1] = .275 * 1e-15 # fs
 n_n[2] = -2.33 * 1e-15**2 # fs**2
 n_n[3] = 25.6 * 1e-15**3 # fs**3
-n = ut.taylor_series(grid.v0, n_n)(grid.v_grid)
+n = ut.taylor_series(grid.v_comoving_grid, n_n)(grid.v_grid)
 beta = n * 2*pi*grid.v_grid/c
 
 #---- 2nd-order nonlinearity
 d_eff = 27e-12 # 27 pm / V
 chi2_eff = 2 * d_eff
-g2 = ut.chi2.g2_shg(grid.v0, grid.v_grid, n, a_eff, chi2_eff)
+g2 = ut.chi2.g2_shg(grid.v_comoving_grid, grid.v_grid, n, a_eff, chi2_eff)
 
 #---- Length Scale
 delta_beta = beta[idx_sh] - 2*beta[idx_fn]
@@ -150,7 +150,7 @@ def setup_upe_equation(grid, beta, g2, z_invs=None, gamma_val=0.0):
     """Setup UPE equation for chi2 simulation."""
     ctx = get_numpy_context()
 
-    # Compute beta1 at v0 for comoving frame transformation
+    # Compute beta1 at v_comoving_grid for comoving frame transformation
     dw = 2*pi * grid.dv
     def fdd(f, dx, idx):
         if idx == f.size - 1:
@@ -159,7 +159,7 @@ def setup_upe_equation(grid, beta, g2, z_invs=None, gamma_val=0.0):
             return (-3*f[idx] + 4*f[idx+1] - f[idx+2]) / (2*dx)
         return (f[idx+1] - f[idx-1]) / (2*dx)
 
-    beta1_v0 = fdd(beta, dw, grid.v0_idx)
+    beta1_v0 = fdd(beta, dw, grid.v_comoving_idx)
 
     # Comoving frame transformation
     w_grid = 2*pi*grid.v_grid
@@ -248,7 +248,7 @@ res_pmm = run_simulation(cw, equation_pmm, length)
 fig = plt.figure("Phase Matching", clear=True)
 
 y_scale = ut.chi2.shg_conversion_efficiency(
-    grid.v0, p_avg, n[idx_fn], n[idx_sh], a_eff, d_eff, L_C,
+    grid.v_comoving_grid, p_avg, n[idx_fn], n[idx_sh], a_eff, d_eff, L_C,
     qpm_order=1)
 
 t_window = grid.n * grid.dt
@@ -268,13 +268,13 @@ plt.ylim(plt.ylim())
 
 # Phase-matched conversion efficiency
 pm_con_eff = ut.chi2.shg_conversion_efficiency(
-    grid.v0, p_avg, n[idx_fn], n[idx_sh], a_eff, d_eff, res_qpm.z,
+    grid.v_comoving_grid, p_avg, n[idx_fn], n[idx_sh], a_eff, d_eff, res_qpm.z,
     qpm_order=0)
 plt.plot(res_qpm.z/L_C, pm_con_eff/y_scale, label="Phase Matched", zorder=-1)
 
 # Quasi-phase-matched conversion efficiency
 qpm_con_eff = ut.chi2.shg_conversion_efficiency(
-    grid.v0, p_avg, n[idx_fn], n[idx_sh], a_eff, d_eff, res_qpm.z,
+    grid.v_comoving_grid, p_avg, n[idx_fn], n[idx_sh], a_eff, d_eff, res_qpm.z,
     qpm_order=1)
 plt.plot(res_qpm.z/L_C, qpm_con_eff/y_scale, c="lightgrey", zorder=-1)
 
@@ -327,7 +327,7 @@ plt.ylim(plt.ylim())
 
 # Undepleted-pump approximation
 con_eff = ut.chi2.shg_conversion_efficiency(
-    grid.v0, p_avg, n[idx_fn], n[idx_sh], a_eff, d_eff, res.z,
+    grid.v_comoving_grid, p_avg, n[idx_fn], n[idx_sh], a_eff, d_eff, res.z,
     qpm_order=1)
 plt.plot(
     res.z/length,

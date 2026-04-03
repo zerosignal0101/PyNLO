@@ -214,7 +214,7 @@ def create_gaussian(
     """
     assert t_fwhm > 0, "Pulse width must be greater than 0."
 
-    grid = Grid.create(n, v_min, v_max, v0=v0)
+    grid = Grid.create(n, v_min, v_max, v_comoving=v0)
 
     # Create pulse in time domain using super-Gaussian profile
     # Gaussian: P(t) = exp(-4*ln(2)*(t/t_fwhm)^2), so FWHM = t_fwhm
@@ -267,7 +267,7 @@ def create_sech(
     """
     assert t_fwhm > 0, "Pulse width must be greater than 0."
 
-    grid = Grid.create(n, v_min, v_max, v0=v0)
+    grid = Grid.create(n, v_min, v_max, v_comoving=v0)
 
     # Hyperbolic secant parameter: sech^2(t/t0) has FWHM = 2*acosh(sqrt(2))*t0
     t0 = t_fwhm / (2 * np.arccosh(2 ** 0.5))
@@ -320,7 +320,7 @@ def create_parabolic(
     """
     assert t_fwhm > 0, "Pulse width must be greater than 0."
 
-    grid = Grid.create(n, v_min, v_max, v0=v0)
+    grid = Grid.create(n, v_min, v_max, v_comoving=v0)
 
     # Parabolic profile: 1 - (2t/t_fwhm)^2 for |t| < t_fwhm/2
     p_t = 1 - 2 * (grid.t_grid / t_fwhm) ** 2
@@ -373,7 +373,7 @@ def create_lorentzian(
     """
     assert t_fwhm > 0, "Pulse width must be greater than 0."
 
-    grid = Grid.create(n, v_min, v_max, v0=v0)
+    grid = Grid.create(n, v_min, v_max, v_comoving=v0)
 
     # Squared Lorentzian: (1/(1 + 4(2^0.5-1)(t/t_fwhm)^2))^-2
     p_t = 1 / (1 + 4 * (2 ** 0.5 - 1) * (grid.t_grid / t_fwhm) ** 2) ** 2
@@ -420,7 +420,7 @@ def create_cw(
         A field state with the CW field.
 
     """
-    grid = Grid.create(n, v_min, v_max, v0=v0)
+    grid = Grid.create(n, v_min, v_max, v_comoving=v0)
 
     # CW is a constant amplitude in time domain
     p_t = np.ones_like(grid.t_grid)

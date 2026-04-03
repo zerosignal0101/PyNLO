@@ -55,8 +55,8 @@ def create_gaussian_grid(
         dv=dv,
         dt=dt,
         v_ref=v_ref,
-        v0=v0,
-        v0_idx=v0_idx,
+        v_comoving_grid=v0,
+        v_comoving_idx=v0_idx,
     )
 
 
@@ -155,7 +155,7 @@ def test_new_framework_propagation():
     print(f"  v_fwhm = {v_fwhm:.3e} Hz")
 
     # Fiber parameters (silica PCF)
-    # Simple quadratic dispersion: beta = beta2/2 * (v - v0)^2
+    # Simple quadratic dispersion: beta = beta2/2 * (v - v_comoving_grid)^2
     beta2 = 20e-27  # 20 ps^2/km -> 20e-27 s^2/m
     w0 = 2 * pi * v0
     dw = 2 * pi * dv
