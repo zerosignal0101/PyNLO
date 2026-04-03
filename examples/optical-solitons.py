@@ -72,15 +72,15 @@ def setup_nlse(pulse, beta_n, gamma_val, raman=None):
     dw = 2*pi * pulse.grid.dv
     beta1_v0 = fdd(beta_w, dw, pulse.grid.v0_idx)
     w_grid = 2*pi*pulse.grid.v_grid
-    beta_cm = beta_w - beta1_v0 * w_grid
+    beta_comoving = beta_w - beta1_v0 * w_grid
 
     ctx = get_numpy_context()
 
     equation = ScalarNLSEquation.from_fiber(
         grid=pulse.grid,
-        beta_cm=beta_cm,
+        beta_comoving=beta_comoving,
         gamma=gamma_val,
-        alpha_cm=None,
+        alpha_comoving=None,
         r3=raman,
         ctx=ctx,
     )

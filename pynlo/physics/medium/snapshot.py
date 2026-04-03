@@ -21,10 +21,10 @@ class MediumSnapshot:
     ----------
     z : float
         The z-position of this snapshot (in meters).
-    beta_cm : array
-        Propagation constants (in 1/cm) at each frequency.
-    alpha_cm : array or None
-        Loss coefficients (in 1/cm) at each frequency. None if no loss.
+    beta_comoving : array
+        Propagation constants in comoving frame (in 1/m) at each frequency.
+    alpha_comoving : array or None
+        Loss coefficients in comoving frame (in 1/m) at each frequency. None if no loss.
     gamma : float
         Nonlinear parameter (in 1/(W*m)).
     r3 : array or None
@@ -40,8 +40,8 @@ class MediumSnapshot:
     """
 
     z: float
-    beta_cm: Any
-    alpha_cm: Any | None = None
+    beta_comoving: Any
+    alpha_comoving: Any | None = None
     gamma: float = 0.0
     r3: Any | None = None
     g2: Any | None = None

@@ -138,11 +138,11 @@ beta1_v0 = fdd(beta, dw, grid.v0_idx)
 
 # Comoving frame transformation
 w_grid = 2*pi*grid.v_grid
-beta_cm = beta - beta1_v0 * w_grid
+beta_comoving = beta - beta1_v0 * w_grid
 
 # Linear operator
-kappa_cm_fft = ctx.fft.ifftshift(beta_cm)
-linear = LinearOperatorImpl(kappa_cm_fft, ctx)
+kappa_comoving_fft = ctx.fft.ifftshift(beta_comoving)
+linear = LinearOperatorImpl(kappa_comoving_fft, ctx)
 
 # Nonlinear effect (chi2 only, no chi3 for pure cascaded chi2 simulation)
 nonlinear = UPENonlinearEffect(
@@ -155,8 +155,8 @@ nonlinear = UPENonlinearEffect(
 
 # Poled medium profile for QPM
 medium = PoledMediumProfile(
-    beta_cm=beta_cm,
-    alpha_cm=None,
+    beta_comoving=beta_comoving,
+    alpha_comoving=None,
     gamma=0.0,
     r3=None,
     g2=g2,

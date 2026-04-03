@@ -32,9 +32,9 @@ class UPEEquation:
     def from_fiber(
         cls,
         grid: Grid,
-        beta_cm: Any,
+        beta_comoving: Any,
         gamma: float = 0.0,
-        alpha_cm: Any | None = None,
+        alpha_comoving: Any | None = None,
         g2: Any | None = None,
         g2_pol: float | None = None,
         r3: Any | None = None,
@@ -47,37 +47,37 @@ class UPEEquation:
             ctx = get_numpy_context()
 
         # 均保持为 Monotonic order
-        beta_cm = ctx.array.asarray(beta_cm)
-        if alpha_cm is not None:
-            alpha_cm = ctx.array.asarray(alpha_cm)
+        beta_comoving = ctx.array.asarray(beta_comoving)
+        if alpha_comoving is not None:
+            alpha_comoving = ctx.array.asarray(alpha_comoving)
         if g2 is not None:
             g2 = ctx.array.asarray(g2)
         if r3 is not None:
             r3 = ctx.array.asarray(r3)
 
-        if alpha_cm is not None:
-            kappa_cm = beta_cm + 1j * alpha_cm / 2
+        if alpha_comoving is not None:
+            kappa_comoving = beta_comoving + 1j * alpha_comoving / 2
         else:
-            kappa_cm = beta_cm
+            kappa_comoving = beta_comoving
 
         # LinearOperator 需要 FFT order
-        kappa_cm_fft = ctx.fft.ifftshift(kappa_cm)
+        kappa_comoving_fft = ctx.fft.ifftshift(kappa_comoving)
 
         from pynlo.physics.effects import LinearOperatorImpl
-        linear = LinearOperatorImpl(kappa_cm_fft, ctx)
+        linear = LinearOperatorImpl(kappa_comoving_fft, ctx)
 
         # UPE 的非线性效应需要严格基于 Monotonic 的参数进行数组映射计算
         # 不再提前对其进行 ifftshift
         from pynlo.physics.effects import UPENonlinearEffect
         nonlinear = UPENonlinearEffect(
-            gamma=gamma, 
-            g2=g2, 
-            g2_pol=g2_pol, 
-            r3=r3, 
+            gamma=gamma,
+            g2=g2,
+            g2_pol=g2_pol,
+            r3=r3,
             alias=alias
         )
 
         from pynlo.physics.medium import ConstantMediumProfile
-        medium = ConstantMediumProfile(beta_cm, alpha_cm, gamma, r3, g2, g2_pol)
+        medium = ConstantMediumProfile(beta_comoving, alpha_comoving, gamma, r3, g2, g2_pol)
 
         return cls(grid, medium, linear, nonlinear)

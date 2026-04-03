@@ -162,8 +162,8 @@ def test_new_framework_propagation():
     w_grid = 2 * pi * grid.v_grid
     beta_w = beta2 / 2 * (w_grid - w0)**2
 
-    # Convert to beta_cm (1/cm)
-    beta_cm = beta_w * 0.01
+    # Propagation constant in comoving frame (1/m)
+    beta_comoving = beta_w
 
     # Nonlinear parameter
     gamma = 0.01  # 1/(W*m) (reduced from 0.1)
@@ -175,9 +175,9 @@ def test_new_framework_propagation():
 
     equation = ScalarNLSEquation.from_fiber(
         grid=grid,
-        beta_cm=beta_cm,
+        beta_comoving=beta_comoving,
         gamma=gamma,
-        alpha_cm=None,  # No loss
+        alpha_comoving=None,  # No loss
         r3=None,  # No Raman
         ctx=ctx,
     )
@@ -267,7 +267,7 @@ def test_backend_consistency_new_framework():
     w0 = 2 * pi * v_ref
     w_grid = 2 * pi * grid.v_grid
     beta_w = beta2 / 2 * (w_grid - w0)**2
-    beta_cm = beta_w * 0.01
+    beta_comoving = beta_w
     gamma = 0.1
 
     # Short propagation (same as main test)
@@ -275,7 +275,7 @@ def test_backend_consistency_new_framework():
 
     # CPU propagation
     equation_cpu = ScalarNLSEquation.from_fiber(
-        grid=grid, beta_cm=beta_cm, gamma=gamma, ctx=ctx_cpu
+        grid=grid, beta_comoving=beta_comoving, gamma=gamma, ctx=ctx_cpu
     )
     stepper_cpu = RK4IPStepper(equation_cpu)
     controller_cpu = AdaptiveController(tol=1e-4)  # Same tolerance as main test
@@ -300,7 +300,7 @@ def test_backend_consistency_new_framework():
     )
 
     equation_gpu = ScalarNLSEquation.from_fiber(
-        grid=grid, beta_cm=beta_cm, gamma=gamma, ctx=ctx_gpu
+        grid=grid, beta_comoving=beta_comoving, gamma=gamma, ctx=ctx_gpu
     )
     stepper_gpu = RK4IPStepper(equation_gpu)
     controller_gpu = AdaptiveController(tol=1e-4)  # Same tolerance as main test

@@ -50,9 +50,9 @@ class ManakovEquation:
     def from_fiber(
         cls,
         grid: Grid,
-        beta_cm: Any,
+        beta_comoving: Any,
         gamma: float = 0.0,
-        alpha_cm: Any | None = None,
+        alpha_comoving: Any | None = None,
         r3: Any | None = None,
         manakov_factor: float = 8/9,
         ctx: ComputeContext | None = None,
@@ -64,14 +64,14 @@ class ManakovEquation:
         ----------
         grid : Grid
             The frequency/time grid.
-        beta_cm : array
+        beta_comoving : array
             Propagation constants in comoving frame (in 1/m) at each frequency.
             Should be in monotonic order (will be converted to FFT order).
         gamma : float or array, optional
             Nonlinear parameter (in 1/(W*m)). Default is 0.
             If an array, should be the same length as grid.v_grid.
-        alpha_cm : array, optional
-            Loss coefficients (in 1/m). Default is None (no loss).
+        alpha_comoving : array, optional
+            Loss coefficients in comoving frame (in 1/m). Default is None (no loss).
         r3 : array, optional
             Raman response in frequency domain. Default is None.
         manakov_factor : float, optional
@@ -91,20 +91,20 @@ class ManakovEquation:
             ctx = get_numpy_context()
 
         # Convert arrays to backend format
-        beta_cm = ctx.array.asarray(beta_cm)
-        if alpha_cm is not None:
-            alpha_cm = ctx.array.asarray(alpha_cm)
+        beta_comoving = ctx.array.asarray(beta_comoving)
+        if alpha_comoving is not None:
+            alpha_comoving = ctx.array.asarray(alpha_comoving)
         if r3 is not None:
             r3 = ctx.array.asarray(r3)
 
-        # Create combined kappa_cm = beta_cm + i*alpha_cm/2
-        if alpha_cm is not None:
-            kappa_cm = beta_cm + 1j * alpha_cm / 2
+        # Create combined kappa_comoving = beta_comoving + i*alpha_comoving/2
+        if alpha_comoving is not None:
+            kappa_comoving = beta_comoving + 1j * alpha_comoving / 2
         else:
-            kappa_cm = beta_cm
+            kappa_comoving = beta_comoving
 
         # Convert to FFT order for internal use
-        kappa_cm_fft = ctx.fft.ifftshift(kappa_cm)
+        kappa_comoving_fft = ctx.fft.ifftshift(kappa_comoving)
 
         # Apply Manakov factor to gamma
         manakov_gamma = gamma * manakov_factor
@@ -120,7 +120,7 @@ class ManakovEquation:
 
         # Create linear operator (reshape for broadcasting with 2 polarizations)
         from pynlo.physics.effects import LinearOperatorImpl
-        linear = LinearOperatorImpl(kappa_cm_fft, ctx)
+        linear = LinearOperatorImpl(kappa_comoving_fft, ctx)
 
         # Create nonlinear effect
         if r3 is not None:
@@ -141,6 +141,6 @@ class ManakovEquation:
         # Create constant medium profile
         # Note: use original gamma (monotonic) for the profile
         from pynlo.physics.medium import ConstantMediumProfile
-        medium = ConstantMediumProfile(beta_cm, alpha_cm, manakov_gamma, r3)
+        medium = ConstantMediumProfile(beta_comoving, alpha_comoving, manakov_gamma, r3)
 
         return cls(grid, medium, linear, nonlinear)

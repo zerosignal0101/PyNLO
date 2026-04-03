@@ -163,11 +163,11 @@ def setup_upe_equation(grid, beta, g2, z_invs=None, gamma_val=0.0):
 
     # Comoving frame transformation
     w_grid = 2*pi*grid.v_grid
-    beta_cm = beta - beta1_v0 * w_grid
+    beta_comoving = beta - beta1_v0 * w_grid
 
     # Linear operator
-    kappa_cm_fft = ctx.fft.ifftshift(beta_cm)
-    linear = LinearOperatorImpl(kappa_cm_fft, ctx)
+    kappa_comoving_fft = ctx.fft.ifftshift(beta_comoving)
+    linear = LinearOperatorImpl(kappa_comoving_fft, ctx)
 
     # Nonlinear effect (chi2 only, no chi3)
     nonlinear = UPENonlinearEffect(
@@ -181,8 +181,8 @@ def setup_upe_equation(grid, beta, g2, z_invs=None, gamma_val=0.0):
     # Medium profile (poled or constant)
     if z_invs is not None:
         medium = PoledMediumProfile(
-            beta_cm=beta_cm,
-            alpha_cm=None,
+            beta_comoving=beta_comoving,
+            alpha_comoving=None,
             gamma=gamma_val,
             r3=None,
             g2=g2,
@@ -192,8 +192,8 @@ def setup_upe_equation(grid, beta, g2, z_invs=None, gamma_val=0.0):
     else:
         from pynlo.physics.medium import ConstantMediumProfile
         medium = ConstantMediumProfile(
-            beta_cm=beta_cm,
-            alpha_cm=None,
+            beta_comoving=beta_comoving,
+            alpha_comoving=None,
             gamma=gamma_val,
             r3=None,
             g2=g2,

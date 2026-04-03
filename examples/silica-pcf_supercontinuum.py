@@ -76,7 +76,7 @@ def fdd(f, dx, idx):
 dw = 2*pi * pulse.grid.dv
 beta1_v0 = fdd(beta_w, dw, pulse.grid.v0_idx)
 w_grid_new = 2*pi*pulse.grid.v_grid
-beta_cm = beta_w - beta1_v0 * w_grid_new
+beta_comoving = beta_w - beta1_v0 * w_grid_new
 
 #---- Kerr nonlinearity with self-steepening
 gamma = 0.11        # 0.11 / W * m
@@ -90,9 +90,9 @@ ctx = get_numpy_context()
 
 equation = ScalarNLSEquation.from_fiber(
     grid=pulse.grid,
-    beta_cm=beta_cm,
+    beta_comoving=beta_comoving,
     gamma=gamma_array,
-    alpha_cm=None,
+    alpha_comoving=None,
     r3=raman,
     ctx=ctx,
 )

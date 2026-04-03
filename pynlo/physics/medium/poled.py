@@ -24,10 +24,10 @@ class PoledMediumProfile(MediumProfile):
 
     Parameters
     ----------
-    beta_cm : array
-        Propagation constants (in 1/cm).
-    alpha_cm : array or None
-        Loss coefficients (in 1/cm).
+    beta_comoving : array
+        Propagation constants in comoving frame (in 1/m).
+    alpha_comoving : array or None
+        Loss coefficients in comoving frame (in 1/m).
     gamma : float
         Nonlinear parameter (in 1/(W*m)).
     r3 : array or None
@@ -41,8 +41,8 @@ class PoledMediumProfile(MediumProfile):
 
     """
 
-    beta_cm: Any
-    alpha_cm: Any | None = None
+    beta_comoving: Any
+    alpha_comoving: Any | None = None
     gamma: float = 0.0
     r3: Any | None = None
     g2: Any | None = None
@@ -73,8 +73,8 @@ class PoledMediumProfile(MediumProfile):
 
         return MediumSnapshot(
             z=z,
-            beta_cm=self.beta_cm,
-            alpha_cm=self.alpha_cm,
+            beta_comoving=self.beta_comoving,
+            alpha_comoving=self.alpha_comoving,
             gamma=self.gamma,
             r3=self.r3,
             g2=self.g2,
