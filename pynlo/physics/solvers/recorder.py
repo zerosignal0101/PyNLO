@@ -8,7 +8,7 @@ from typing import Protocol, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from pynlo.backends import ComputeContext
-    from pynlo.physics import Grid, FieldState
+    from pynlo.physics import FieldState
     from pynlo.results import SimulationResult
 
 
@@ -18,7 +18,7 @@ class Recorder(Protocol):
 
     """
 
-    def initialize(self, n_records: int, grid: Grid) -> None:
+    def initialize(self, n_records: int, state: FieldState) -> None:
         """
         Initialize storage for recording.
 
@@ -26,8 +26,8 @@ class Recorder(Protocol):
         ----------
         n_records : int
             Expected number of records.
-        grid : Grid
-            The simulation grid.
+        state : FieldState
+            Initial field state (provides grid and n_comp).
 
         """
         ...
@@ -87,14 +87,19 @@ class SpectralRecorder:
         self._z = []
         self._a_v = []
         self._grid = None
+        self._n_comp = 1
 
-    def initialize(self, n_records: int, grid: Grid) -> None:
+    def initialize(self, n_records: int, state: FieldState) -> None:
         """Initialize recording storage."""
-        self._grid = grid
+        self._grid = state.grid
+        self._n_comp = state.n_comp
         # Pre-allocate if possible (for CPU)
         if self.device == "cpu" and self.copy_to_host:
             import numpy as np
-            shape = (n_records, grid.n)
+            if self._n_comp == 1:
+                shape = (n_records, self._grid.n)
+            else:
+                shape = (n_records, self._n_comp, self._grid.n)
             self._z = np.zeros(n_records)
             self._a_v = np.zeros(shape, dtype=np.complex128)
             self._idx = 0
@@ -187,14 +192,19 @@ class FullRecorder:
         self._a_v = []
         self._a_t = []
         self._grid = None
+        self._n_comp = 1
 
-    def initialize(self, n_records: int, grid: Grid) -> None:
+    def initialize(self, n_records: int, state: FieldState) -> None:
         """Initialize recording storage."""
-        self._grid = grid
+        self._grid = state.grid
+        self._n_comp = state.n_comp
         # Pre-allocate if possible (for CPU)
         if self.device == "cpu" and self.copy_to_host:
             import numpy as np
-            shape = (n_records, grid.n)
+            if self._n_comp == 1:
+                shape = (n_records, self._grid.n)
+            else:
+                shape = (n_records, self._n_comp, self._grid.n)
             self._z = np.zeros(n_records)
             self._a_v = np.zeros(shape, dtype=np.complex128)
             self._a_t = np.zeros(shape, dtype=np.complex128)

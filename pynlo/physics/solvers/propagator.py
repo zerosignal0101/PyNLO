@@ -79,7 +79,7 @@ class Propagator:
         n_records = len(z_grid)
 
         if recorder is not None:
-            recorder.initialize(n_records, equation.grid)
+            recorder.initialize(n_records, initial_state)
             recorder.record(z_start, initial_state, ctx)
 
         # Iteratively estimate initial step size
