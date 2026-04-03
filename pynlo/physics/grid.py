@@ -87,9 +87,10 @@ class Grid:
         # 1. 计算频率步长 (dv)
         dv = (v_max - v_min) / (n - 1)
 
-        # 2. 计算参考频率 (v_ref) 并调整到 dv 的整数倍
+        # 2. 计算参考频率 (v_ref) 并对齐到 dv 的整数倍
+        # 使用 int(v_ref/dv + 0.5) 而非 round() 避免银行家舍入问题
         v_ref = (v_min + v_max) / 2.0
-        ref_idx = int(v_ref / dv + 0.5)  # Use +0.5 to round .5 up, not banker's rounding
+        ref_idx = int(v_ref / dv + 0.5)
         v_ref = ref_idx * dv
 
         # 3. 生成以 v_ref 为中心的频率网格
@@ -99,7 +100,7 @@ class Grid:
         # 4. 计算时间步长 (dt)
         dt = 1.0 / (n * dv)
 
-        # 5. 生成时间网格 (以 0 为中心)
+        # 5. 生成以 0 为中心的时间网格
         t_grid = dt * (np.arange(n) - n // 2)
 
         # 6. 处理共动框架网格参考频率 v_comoving_grid
