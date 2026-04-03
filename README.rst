@@ -2,8 +2,6 @@ PyNLO: Python Nonlinear Optics
 ==============================
 This is a fork of the original PyNLO, a package for modeling the nonlinear interaction of light with matter. It started as an attempt to add 2nd-order nonlinearities to the pulse propagation model and grew into a large-scale rewrite. It is not yet at feature parity with the original, but it is getting close! Contributions and suggestions are welcome.
 
-Complete documentation for PyNLO can be found on the repository's GitHub Pages website.
-
 Introduction
 ------------
 The PyNLO package provides an easy-to-use, object-oriented set of tools for modeling the nonlinear interaction of light with matter. It provides many functionalities for representing pulses of light and nonlinear materials.
@@ -20,13 +18,11 @@ Features:
 
 Installation
 ------------
-PyNLO requires Python 3. If you do not already have Python, the `Miniconda <https://docs.conda.io/en/latest/miniconda.html>`_ distribution is a good place to start. PyNLO depends on the *numpy*, *scipy*, *numba*, and *mkl_fft* packages. The *matplotlib* package is necessary to view real-time simulation updates and to run the example code.
-
-The most flexible way to install this fork is to download or clone the repository onto your computer, and then add the PyNLO directory to the `sys.path <https://docs.python.org/3/library/sys.html#sys.path>`_ variable before importing the package. If you have the `Spyder IDE <https://www.spyder-ide.org/>`_ you can add the PyNLO directory with its PYTHONPATH manager, found under "Tools" on the menu bar.
+PyNLO requires Python 3. If you do not already have Python, the `Miniconda <https://docs.conda.io/en/latest/miniconda.html>`_ distribution is a good place to start.
 
 Alternatively, you can install PyNLO using the `local project <https://pip.pypa.io/en/stable/topics/local-project-installs/#local-project-installs>`_ functionality of pip, i.e.::
 
-	pip install path/to/PyNLO --no-deps
+	pip install -e path/to/PyNLO --no-deps
 
 The path must be replaced with the actual path to the repository on your machine. Only use the ``--no-deps`` option if in a conda environment, in which case, you should separately install the dependencies using the ``conda install`` command.
 
