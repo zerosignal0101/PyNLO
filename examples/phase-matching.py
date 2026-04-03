@@ -13,7 +13,12 @@ import numpy as np
 from scipy.constants import pi, c
 from matplotlib import pyplot as plt
 
-import pynlo
+from pynlo.physics import Grid, FieldState
+from pynlo.physics.equations import UPEEquation
+from pynlo.physics.solvers import Propagator, RK4IPStepper, AdaptiveController, SpectralRecorder
+from pynlo.physics.medium import PoledMediumProfile
+from pynlo.physics.effects import LinearOperatorImpl, UPENonlinearEffect
+from pynlo.backends import get_numpy_context
 from pynlo import utility as ut
 
 
@@ -33,8 +38,11 @@ v_max = 400e12  # 400 THz
 
 v0 = 200e12     # 200 THz
 p_avg = 100e-3  # 100 mW
+alias = 2       # anti-aliasing for chi2
 
-pulse = pynlo.light.Pulse.CW(n_points, v_min, v_max, v0, p_avg, alias=2)
+# Create old-style CW pulse to get grid parameters
+from pynlo.light import Pulse
+pulse = Pulse.CW(n_points, v_min, v_max, v0, p_avg, alias=alias)
 
 # Index of the fundamental
 idx_fn = pulse.v0_idx
@@ -65,8 +73,8 @@ i.e., the direction of the nonlinear power transfer switches direction every
 References
 ----------
 David E. Zelmon, David L. Small, and Dieter Jundt, "Infrared corrected
- Sellmeier coefficients for congruently grown lithium niobate and 5 mol. %
- magnesium oxide–doped lithium niobate," J. Opt. Soc. Am. B 14, 3319-3322
+ Sellmeier coefficients for congruently grown lithium niobate and 5 mol.%
+ magnesium oxide-doped lithium niobate," J. Opt. Soc. Am. B 14, 3319-3322
  (1997)
  https://doi.org/10.1364/JOSAB.14.003319
 
@@ -134,25 +142,116 @@ Robert W. Boyd, Nonlinear Optics (Fourth Edition), Academic Press, 2020
 length = L_C*3 # ~25 um
 z_invs, domains, poled = ut.chi2.domain_inversions(length, delta_beta)
 
-mode_qpm = pynlo.medium.Mode(pulse.v_grid, beta, g2=g2, g2_inv=z_invs) # Quasi-phase matched
-mode_pmm = pynlo.medium.Mode(pulse.v_grid, beta, g2=g2) # Phase mismatched
+
+#---- Helper function to set up equation
+def setup_upe_equation(pulse, beta, g2, z_invs=None, gamma_val=0.0):
+    """Setup UPE equation for chi2 simulation."""
+    ctx = get_numpy_context()
+
+    # Create grid
+    grid = Grid(
+        n=pulse.v_grid.size,
+        v_grid=pulse.v_grid,
+        t_grid=pulse.t_grid,
+        dv=pulse.dv,
+        dt=pulse.dt,
+        v_ref=pulse.v_ref,
+        v0=pulse.v0,
+        v0_idx=pulse.v0_idx,
+    )
+
+    # Compute beta1 at v0 for comoving frame transformation
+    dw = 2*pi * pulse.dv
+    def fdd(f, dx, idx):
+        if idx == f.size - 1:
+            return (3*f[idx] - 4*f[idx-1] + f[idx-2]) / (2*dx)
+        if idx == 0:
+            return (-3*f[idx] + 4*f[idx+1] - f[idx+2]) / (2*dx)
+        return (f[idx+1] - f[idx-1]) / (2*dx)
+
+    beta1_v0 = fdd(beta, dw, pulse.v0_idx)
+
+    # Comoving frame transformation
+    w_grid = 2*pi*grid.v_grid
+    beta_cm = beta - beta1_v0 * w_grid
+
+    # Linear operator
+    kappa_cm_fft = ctx.fft.ifftshift(beta_cm)
+    linear = LinearOperatorImpl(kappa_cm_fft, ctx)
+
+    # Nonlinear effect (chi2 only, no chi3)
+    nonlinear = UPENonlinearEffect(
+        gamma=gamma_val,
+        g2=g2,
+        g2_pol=1.0,
+        r3=None,
+        alias=2,
+    )
+
+    # Medium profile (poled or constant)
+    if z_invs is not None:
+        medium = PoledMediumProfile(
+            beta_cm=beta_cm,
+            alpha_cm=None,
+            gamma=gamma_val,
+            r3=None,
+            g2=g2,
+            z_invs=z_invs,
+            default_pol=1.0,
+        )
+    else:
+        from pynlo.physics.medium import ConstantMediumProfile
+        medium = ConstantMediumProfile(
+            beta_cm=beta_cm,
+            alpha_cm=None,
+            gamma=gamma_val,
+            r3=None,
+            g2=g2,
+            g2_pol=1.0,
+        )
+
+    # Create equation
+    equation = UPEEquation(grid, medium, linear, nonlinear)
+
+    return equation, grid
 
 
-#---- Model
-model_qpm = pynlo.model.UPE(pulse, mode_qpm) # Quasi-phase matched
-model_pmm = pynlo.model.UPE(pulse, mode_pmm) # Phase mismatched
+def run_simulation(pulse, equation, grid, length, local_error=1e-9, n_records=100):
+    """Run UPE simulation and return results."""
+    ctx = get_numpy_context()
 
-# Estimate step size
-local_error = 1e-9
-dz = model_pmm.estimate_step_size(local_error=local_error)
+    # Create initial state from old pulse
+    initial_state = FieldState(grid=grid, a_v=pulse.a_v.copy(), n_comp=1)
+
+    # Set up propagator
+    z_grid = np.linspace(0, length, n_records)
+    stepper = RK4IPStepper(equation)
+    controller = AdaptiveController(tol=local_error)
+    recorder = SpectralRecorder()
+    propagator = Propagator(enable_progress=False)
+
+    result = propagator.run(
+        initial_state=initial_state,
+        z_grid=z_grid,
+        equation=equation,
+        stepper=stepper,
+        controller=controller,
+        recorder=recorder,
+        ctx=ctx,
+    )
+
+    return result
 
 
-#---- Simulate
-res_qpm = model_qpm.simulate( # Quasi-phase matched
-    length, dz=dz, local_error=local_error, n_records=100)
+#---- Simulate Quasi-Phase Matched
+print("\nSimulating Quasi-Phase Matched...")
+equation_qpm, grid_qpm = setup_upe_equation(pulse, beta, g2, z_invs=z_invs)
+res_qpm = run_simulation(pulse, equation_qpm, grid_qpm, length)
 
-res_pmm = model_pmm.simulate( # Phase mismatched
-    length, dz=dz, local_error=local_error, n_records=100)
+#---- Simulate Phase Mismatched
+print("Simulating Phase Mismatched...")
+equation_pmm, grid_pmm = setup_upe_equation(pulse, beta, g2, z_invs=None)
+res_pmm = run_simulation(pulse, equation_pmm, grid_pmm, length)
 
 
 #---- Plot Results
@@ -162,16 +261,18 @@ y_scale = ut.chi2.shg_conversion_efficiency(
     pulse.v0, pulse.p_t.mean(), n[idx_fn], n[idx_sh], a_eff, d_eff, L_C,
     qpm_order=1)
 
+t_window = pulse.t_window
+
 # Phase mismatched
 plt.plot(
     res_pmm.z/L_C,
-    np.abs(res_pmm.a_v[:,idx_sh])**2 * pulse.dv/pulse.t_window/p_avg/y_scale,
+    np.abs(res_pmm.a_v[:,idx_sh])**2 * pulse.dv/t_window/p_avg/y_scale,
     label="Phase Mismatched")
 
 # Quasi-phase matched
 plt.plot(
     res_qpm.z/L_C,
-    np.abs(res_qpm.a_v[:,idx_sh])**2 * pulse.dv/pulse.t_window/p_avg/y_scale,
+    np.abs(res_qpm.a_v[:,idx_sh])**2 * pulse.dv/t_window/p_avg/y_scale,
     label="Quasi-Phase Matched")
 plt.ylim(plt.ylim())
 
@@ -217,20 +318,11 @@ simulation only yields a ~60:40 ratio.
 #---- Poling
 length = L_C*1750 # ~15 mm
 z_invs, domains, poled = ut.chi2.domain_inversions(length, delta_beta)
-mode = pynlo.medium.Mode(pulse.v_grid, beta, g2=g2, g2_inv=z_invs)
-
-
-#---- Model
-model = pynlo.model.UPE(pulse, mode)
-
-# Estimate step size
-local_error = 1e-9
-dz = model.estimate_step_size(local_error=local_error)
-
 
 #---- Simulate
-res = model.simulate(
-    length, dz=dz, local_error=local_error, n_records=100)
+print("\nSimulating Pump Depletion...")
+equation, grid = setup_upe_equation(pulse, beta, g2, z_invs=z_invs)
+res = run_simulation(pulse, equation, grid, length, n_records=100)
 
 
 #---- Plot Results
@@ -239,7 +331,7 @@ fig = plt.figure("Phase-Matched Pump Depletion", clear=True)
 # Second harmonic
 plt.plot(
     res.z/length,
-    100*np.abs(res.a_v[:,idx_sh])**2 * pulse.dv/pulse.t_window/p_avg,
+    100*np.abs(res.a_v[:,idx_sh])**2 * pulse.dv/t_window/p_avg,
     label="Second Harmonic")
 plt.ylim(plt.ylim())
 
@@ -255,7 +347,7 @@ plt.plot(
 # Fundamental
 plt.plot(
     res.z/length,
-    100*np.abs(res.a_v[:,idx_fn])**2 * pulse.dv/pulse.t_window/p_avg,
+    100*np.abs(res.a_v[:,idx_fn])**2 * pulse.dv/t_window/p_avg,
     label="Fundamental", c="k", zorder=-2)
 
 plt.legend()

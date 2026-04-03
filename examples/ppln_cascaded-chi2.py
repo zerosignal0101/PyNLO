@@ -21,18 +21,23 @@ import numpy as np
 from scipy.constants import pi, c
 from matplotlib import pyplot as plt
 
-import pynlo
+from pynlo.physics import Grid, FieldState, create_gaussian
+from pynlo.physics.equations import UPEEquation
+from pynlo.physics.solvers import Propagator, RK4IPStepper, AdaptiveController, SpectralRecorder
+from pynlo.physics.medium import PoledMediumProfile
+from pynlo.physics.effects import LinearOperatorImpl, UPENonlinearEffect
+from pynlo.backends import get_numpy_context
 from pynlo import utility as ut
 
 
 # %% Pulse Properties
 """
-We first initialize a Gaussian pulse using one of the built-in pulse shapes of
-the `Pulse` class. The first few parameters constrain the frequency grid, the
+We first initialize a Gaussian pulse using the new `create_gaussian` factory
+function. The first few parameters constrain the frequency grid, the
 number of points and the frequency range, while the last three set the initial
 pulse properties, its center frequency, pulse energy, and pulse width. Since we
-are going to be simulating 2nd-order effects, the `alias` parameter has been
-increased to support two alias-free Nyquist zones.
+are going to be simulating 2nd-order effects, the `alias` parameter of the
+UPE equation is set to 2 to support two alias-free Nyquist zones.
 
 """
 n_points = 2**13
@@ -43,8 +48,8 @@ v0 = c/1580e-9      # c / 1580 nm
 e_p = 1e-9          # 1 nJ
 t_fwhm = 50e-15     # 50 fs
 
-pulse = pynlo.light.Pulse.Gaussian(n_points, v_min, v_max, v0, e_p, t_fwhm,
-                                   alias=2) # anti-aliasing
+# Create pulse using new factory function
+pulse = create_gaussian(n_points, v_min, v_max, v0, e_p, t_fwhm)
 
 
 # %% Mode Properties
@@ -92,48 +97,104 @@ def n_cLN(v, T=24.5):
     n2 = (a1 + b1*f + (a2 + b2*f)/(wvl**2 - (a3 + b3*f)**2)
           + (a4 + b4*f)/(wvl**2 - a5**2) - a6*wvl**2)
     return n2**0.5
-n_eff = n_cLN(pulse.v_grid)
+n_eff = n_cLN(pulse.grid.v_grid)
 
-beta = n_eff * 2*pi*pulse.v_grid/c
+beta = n_eff * 2*pi*pulse.grid.v_grid/c
 
 #---- 2nd-order nonlinearity
 d_eff = 27e-12 # 27 pm / V
 chi2_eff = 2 * d_eff
-g2 = ut.chi2.g2_shg(v0, pulse.v_grid, n_eff, a_eff, chi2_eff)
+g2 = ut.chi2.g2_shg(v0, pulse.grid.v_grid, n_eff, a_eff, chi2_eff)
 
 # Poling
 p0 = 30e-6 # 30 um poling period
 z_invs, domains, poled = ut.chi2.domain_inversions(length, 2*pi/p0)
 
-mode = pynlo.medium.Mode(pulse.v_grid, beta, g2=g2, g2_inv=z_invs)
 
-
-# %% Model
+# %% Setup Equation and Simulation
 """
-The UPE model is initialized with the pulse and mode objects defined above. At
-this stage we also use the target local error to estimate the optimal initial
-step size.
+The UPE equation is set up with the pulse and medium properties defined above.
+The equation uses a PoledMediumProfile to handle the quasi-phase-matching (QPM)
+through periodic domain inversions.
 
 """
-model = pynlo.model.UPE(pulse, mode)
+# Get compute context
+ctx = get_numpy_context()
+grid = pulse.grid
 
-#---- Estimate step size
-local_error = 1e-6
-dz = model.estimate_step_size(local_error=local_error)
+# Compute beta1 at v0 for comoving frame transformation
+dw = 2*pi * grid.dv
+def fdd(f, dx, idx):
+    if idx == f.size - 1:
+        return (3*f[idx] - 4*f[idx-1] + f[idx-2]) / (2*dx)
+    if idx == 0:
+        return (-3*f[idx] + 4*f[idx+1] - f[idx+2]) / (2*dx)
+    return (f[idx+1] - f[idx-1]) / (2*dx)
+
+beta1_v0 = fdd(beta, dw, grid.v0_idx)
+
+# Comoving frame transformation
+w_grid = 2*pi*grid.v_grid
+beta_cm = beta - beta1_v0 * w_grid
+
+# Linear operator
+kappa_cm_fft = ctx.fft.ifftshift(beta_cm)
+linear = LinearOperatorImpl(kappa_cm_fft, ctx)
+
+# Nonlinear effect (chi2 only, no chi3 for pure cascaded chi2 simulation)
+nonlinear = UPENonlinearEffect(
+    gamma=0.0,  # No SPM/XPM for pure chi2
+    g2=g2,
+    g2_pol=1.0,
+    r3=None,
+    alias=2,  # Anti-aliasing for chi2
+)
+
+# Poled medium profile for QPM
+medium = PoledMediumProfile(
+    beta_cm=beta_cm,
+    alpha_cm=None,
+    gamma=0.0,
+    r3=None,
+    g2=g2,
+    z_invs=z_invs,
+    default_pol=1.0,
+)
+
+# Create equation
+equation = UPEEquation(grid, medium, linear, nonlinear)
 
 
 # %% Simulate
 """
-The model's `simulate` method runs the simulation. We input the total
-propagation length, the initial step size, local error, and the number of
-simulation steps we wish to record. We receive the output pulse and the
-propagations distance, pulse spectrum, and complex envelope at each record
-point. To view real-time simulation results (updated whenever the simulation
-reaches a record point), set the `plot` keyword to "time", "frq", or "wvl".
+The propagator runs the simulation. We input the total propagation length,
+the local error tolerance, and the number of simulation steps we wish to record.
+We receive the output pulse and the propagation distance, pulse spectrum,
+and complex envelope at each record point.
 
 """
-pulse_out, z, a_t, a_v = model.simulate(
-    length, dz=dz, local_error=local_error, n_records=100, plot=None)
+# Simulation parameters
+local_error = 1e-6
+n_records = 100
+
+# Set up propagator
+z_grid = np.linspace(0, length, n_records)
+stepper = RK4IPStepper(equation)
+controller = AdaptiveController(tol=local_error)
+recorder = SpectralRecorder()
+propagator = Propagator(enable_progress=True)
+
+print("Simulating supercontinuum generation in PPLN...")
+
+result = propagator.run(
+    initial_state=pulse,
+    z_grid=z_grid,
+    equation=equation,
+    stepper=stepper,
+    controller=controller,
+    recorder=recorder,
+    ctx=ctx,
+)
 
 
 # %% Plot Results
@@ -154,6 +215,17 @@ R. DeSalvo, D. J. Hagan, M. Sheik-Bahae, G. Stegeman, E. W. Van Stryland, and
  effects in KTP," Opt. Lett. 17, 28-30 (1992)
 
 """
+z = result.z
+a_v = result.a_v  # shape: (n_records, n)
+
+# Compute time domain
+a_t = np.zeros_like(a_v)
+for i in range(len(z)):
+    a_t[i] = ctx.fft.fftshift(ctx.fft.ifft(ctx.fft.ifftshift(a_v[i]), norm_scale=grid.dt))
+
+v_grid = grid.v_grid
+t_grid = grid.t_grid
+
 fig = plt.figure("Simulation Results", clear=True)
 ax0 = plt.subplot2grid((3,2), (0, 0), rowspan=1)
 ax1 = plt.subplot2grid((3,2), (0, 1), rowspan=1)
@@ -162,18 +234,18 @@ ax3 = plt.subplot2grid((3,2), (1, 1), rowspan=2, sharex=ax1)
 
 p_v_dB = 10*np.log10(np.abs(a_v)**2)
 p_v_dB -= p_v_dB.max()
-ax0.plot(1e-12*pulse.v_grid, p_v_dB[0], color="b")
-ax0.plot(1e-12*pulse.v_grid, p_v_dB[-1], color="g")
-ax2.pcolormesh(1e-12*pulse.v_grid, 1e3*z, p_v_dB,
+ax0.plot(1e-12*v_grid, p_v_dB[0], color="b")
+ax0.plot(1e-12*v_grid, p_v_dB[-1], color="g")
+ax2.pcolormesh(1e-12*v_grid, 1e3*z, p_v_dB,
                vmin=-40.0, vmax=0, shading="auto")
 ax0.set_ylim(bottom=-50, top=10)
 ax2.set_xlabel('Frequency (THz)')
 
 p_t_dB = 10*np.log10(np.abs(a_t)**2)
 p_t_dB -= p_t_dB.max()
-ax1.plot(1e12*pulse.t_grid, p_t_dB[0], color="b")
-ax1.plot(1e12*pulse.t_grid, p_t_dB[-1], color="g")
-ax3.pcolormesh(1e12*pulse.t_grid, 1e3*z, p_t_dB,
+ax1.plot(1e12*t_grid, p_t_dB[0], color="b")
+ax1.plot(1e12*t_grid, p_t_dB[-1], color="g")
+ax3.pcolormesh(1e12*t_grid, 1e3*z, p_t_dB,
                vmin=-40.0, vmax=0, shading="auto")
 ax1.set_ylim(bottom=-50, top=10)
 ax3.set_xlabel('Time (ps)')
