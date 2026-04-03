@@ -5,6 +5,7 @@ Main propagator for running propagation simulations.
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Callable
+import numpy as np
 
 if TYPE_CHECKING:
     from pynlo.backends import ComputeContext
@@ -24,19 +25,30 @@ if _TYPE_CHECKING:
 class Propagator:
     """
     Main propagator for running propagation simulations.
-
-    This orchestrates the adaptive stepping, recording, and callback
-    invocation for a propagation simulation.
-
-    Parameters
-    ----------
-    enable_progress : bool, optional
-        Whether to print progress updates. Default is True.
-
     """
 
     def __init__(self, enable_progress: bool = True):
         self.enable_progress = enable_progress
+
+    def _estimate_step_size(
+        self,
+        state: FieldState,
+        z: float,
+        dz_guess: float,
+        stepper: RK4IPStepper,
+        controller: AdaptiveController,
+        ctx: ComputeContext,
+        n_iters: int = 10,
+    ) -> float:
+        """
+        Iteratively estimate the optimal starting step size.
+        """
+        dz = dz_guess
+        for _ in range(n_iters):
+            result = stepper.step(state.a_v, z, dz, ctx, cache=None)
+            error_ratio = (result.error / controller.tol) ** 0.25
+            dz = dz / min(2.0, max(error_ratio, 0.5))
+        return dz
 
     def run(
         self,
@@ -51,151 +63,91 @@ class Propagator:
         min_dz: float = 1e-15,
         max_dz: float = 1e9,
     ) -> SimulationResult:
-        """
-        Run the propagation simulation.
-
-        Parameters
-        ----------
-        initial_state : FieldState
-            Initial field state.
-        z_grid : array_like
-            Target z-positions for recording and final position.
-        equation : PropagationEquation
-            The propagation equation to solve.
-        stepper : RK4IPStepper
-            The RK4IP stepper.
-        controller : AdaptiveController
-            The adaptive step-size controller.
-        recorder : Recorder, optional
-            Recorder for storing simulation results.
-        callbacks : list of callable, optional
-            Callback functions invoked at each record point.
-        ctx : ComputeContext, optional
-            Compute context (will be created if None).
-        min_dz : float, optional
-            Minimum allowed step size. Default is 1e-15.
-        max_dz : float, optional
-            Maximum allowed step size. Default is 1e9.
-
-        Returns
-        -------
-        SimulationResult
-            The simulation results.
-
-        """
-        import numpy as np
-
-        # Create context if not provided
+        
         if ctx is None:
             from pynlo.backends import get_numpy_context
             ctx = get_numpy_context()
 
-        # Initialize
         z_grid = np.asarray(z_grid)
         if len(z_grid) < 2:
             raise ValueError("z_grid must have at least 2 points")
+        if not np.all(np.diff(z_grid) > 0):
+            raise ValueError("z_grid must be monotonically increasing")
 
         z_start = z_grid[0]
         z_end = z_grid[-1]
         n_records = len(z_grid)
 
-        # Initialize recorder
         if recorder is not None:
             recorder.initialize(n_records, equation.grid)
-            # Record initial state
             recorder.record(z_start, initial_state, ctx)
 
-        # Set initial step size
-        dz = (z_end - z_start) / (n_records - 1)
+        # Iteratively estimate initial step size
+        initial_guess = min(10e-6, (z_end - z_start) / (n_records - 1))
+        dz = self._estimate_step_size(initial_state, z_start, initial_guess, stepper, controller, ctx)
         dz = np.clip(dz, min_dz, max_dz)
+        
+        if self.enable_progress:
+            print(f"Initial Step Size:\t{dz:.3g}m")
 
         # State variables
         z = z_start
         state = initial_state.copy()
         cache = None
 
-        # Record indices
-        record_idx = 1  # Skip first point (already recorded)
-
         # Progress tracking
         last_progress = 0
         iteration_count = 0
-        max_iterations = 100000  # Safety limit to prevent infinite loops
+        max_iterations = 1000000
 
-        # Main propagation loop
-        while z < z_end * (1 - 1e-12):
-            iteration_count += 1
-            if iteration_count > max_iterations:
-                raise RuntimeError(
-                    f"Maximum iterations exceeded at z={z:.6f} m. "
-                    f"Step size stuck at dz={dz:.3e}. Check error tolerance."
-                )
-            # Check if we're approaching a record point
-            next_record_z = z_grid[record_idx] if record_idx < n_records else z_end
-            remaining_distance = next_record_z - z
+        # Outer loop over consecutive recording stops
+        for z_stop in z_grid[1:]:
+            
+            # Inner loop connecting z to the target z_stop
+            while z < z_stop * (1 - 1e-12):
+                iteration_count += 1
+                if iteration_count > max_iterations:
+                    raise RuntimeError(f"Max iterations exceeded at z={z:.6f} m.")
+                
+                z_next = z + dz
+                if z_next >= z_stop:
+                    final_step = True
+                    z_next = z_stop
+                    dz_adaptive = dz      # Save adaptive step size value
+                    dz_step = z_next - z  # Small boundary step to hit target
+                else:
+                    final_step = False
+                    dz_step = dz
+                    dz_adaptive = None
 
-            # Final step to record point or end
-            if remaining_distance <= dz or z + dz >= next_record_z:
-                # Take final step to exactly reach record point
-                dz_step = min(remaining_distance, z_end - z)
-                final_step = True
-
-                # Perform step
+                # Perform IP Step
                 result = stepper.step(state.a_v, z, dz_step, ctx, cache)
-                z += dz_step
-                state.a_v = result.a4
-
-                # Record if at record point
-                if record_idx < n_records and abs(z - z_grid[record_idx]) < 1e-12:
-                    if recorder is not None:
-                        recorder.record(z, state, ctx)
-
-                    # Invoke callbacks
-                    if callbacks is not None:
-                        for cb in callbacks:
-                            cb(z, state)
-
-                    record_idx += 1
-
-                # Update step size
-                _, dz = controller.update(dz, result.error, final_step=True)
-                cache = None  # Reset cache after record point
-
-            else:
-                # Regular adaptive step
-                final_step = False
-
-                # Perform step
-                result = stepper.step(state.a_v, z, dz, ctx, cache)
-                error = result.error
-
-                # Diagnostic: print if error is large or step is being rejected
-                if error > 1e-3:
-                    print(f"  [DIAG] Large error at z={z:.6f} m: error={error:.3e}, dz={dz:.3e}")
-
-                # Check if step was accepted
-                accept, dz_next = controller.update(dz, error, final_step=False)
+                
+                # Check acceptability of the step
+                accept, next_dz = controller.update(
+                    dz_step, result.error, final_step=final_step, dz_adaptive=dz_adaptive
+                )
 
                 if not accept:
-                    print(f"  [DIAG] Step rejected at z={z:.6f} m: error={error:.3e} > tol, retrying with dz={dz_next:.3e}")
-                    cache = None  # Reset cache on rejection
-                    dz = dz_next  # IMPORTANT: update step size after rejection!
+                    # Reject step: reduce step size and retry
+                    dz = next_dz
+                    cache = None
                 else:
-                    # Step accepted
-                    z += dz
+                    # Accept step: advance states
+                    z = z_next
                     state.a_v = result.a4
                     cache = result.cache
-                    dz = dz_next
-
-                # Ensure step size is within bounds
+                    dz = next_dz
+                    
+                # Clip step
                 dz = np.clip(dz, min_dz, max_dz)
 
-            # Check for minimum step size
-            if dz < min_dz:
-                raise RuntimeError(
-                    f"Minimum step size reached at z={z:.3e} m. "
-                    f"Specified error tolerance may be too strict."
-                )
+            # Record at target stops
+            if recorder is not None:
+                recorder.record(z, state, ctx)
+            if callbacks is not None:
+                for cb in callbacks:
+                    cb(z, state)
 
             # Progress updates
             if self.enable_progress:
@@ -204,7 +156,6 @@ class Propagator:
                     print(f"Progress: {progress:.1f}% (z = {z:.4f} m, dz = {dz:.4e} m)")
                     last_progress = progress
 
-        # Finalize recording
         if recorder is not None:
             return recorder.finalize()
         else:
