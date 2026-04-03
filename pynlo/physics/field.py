@@ -217,8 +217,8 @@ def create_gaussian(
     grid = Grid.create(n, v_min, v_max, v0=v0)
 
     # Create pulse in time domain using super-Gaussian profile
-    t0 = t_fwhm / (2 * np.sqrt(np.log(2)))  # Gaussian parameter
-    p_t = np.exp(-2 * ((grid.t_grid / t0) ** 2) ** m)
+    # Gaussian: P(t) = exp(-4*ln(2)*(t/t_fwhm)^2), so FWHM = t_fwhm
+    p_t = np.exp(-4 * np.log(2) * ((grid.t_grid / t_fwhm) ** 2) ** m)
     phi_t = 2 * pi * (v0 - grid.v_ref) * grid.t_grid
     a_t = np.sqrt(p_t) * np.exp(1j * phi_t)
 
