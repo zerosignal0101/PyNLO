@@ -13,7 +13,7 @@ __all__ = ["gamma_to_g3", "g3_to_gamma", "g3_split", "g3_spm", "raman"]
 import numpy as np
 from scipy.constants import pi, c, epsilon_0 as e0
 
-from pynlo.utility import fft
+from scipy.fft import rfft
 
 
 #%% Converters
@@ -280,7 +280,7 @@ def raman(n, dt, r_weights, b_weights=None, analytic=True):
 
     #---- Total Nonlinear Response
     nonlinear_t = raman_t + delta_t
-    nonlinear_v = fft.rfft(nonlinear_t, fsc=dt) # already in standard fft order
+    nonlinear_v = rfft(nonlinear_t) * dt  # scale for proper units
     return rv_grid, nonlinear_v
 
 

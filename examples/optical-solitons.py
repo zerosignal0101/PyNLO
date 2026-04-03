@@ -20,6 +20,8 @@ from pynlo.physics.solvers import Propagator, RK4IPStepper, AdaptiveController, 
 from pynlo.backends import get_numpy_context
 from pynlo import utility as ut
 
+import warnings
+warnings.filterwarnings("ignore", message="iCCP")
 
 # %% Pulse Properties
 N = 3 # soliton number

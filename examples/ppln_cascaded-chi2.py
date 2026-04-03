@@ -29,6 +29,9 @@ from pynlo.physics.effects import LinearOperatorImpl, UPENonlinearEffect
 from pynlo.backends import get_numpy_context
 from pynlo import utility as ut
 
+import warnings
+warnings.filterwarnings("ignore", message="iCCP")
+
 
 # %% Pulse Properties
 """

@@ -53,27 +53,12 @@ class Grid:
     v0_idx: int
 
     @classmethod
-    def from_tfg(cls, tfg) -> 'Grid':
-        """Create Grid from existing TFGrid object."""
-        return cls(
-            n=tfg.n,
-            v_grid=tfg.v_grid.copy(),
-            t_grid=tfg.t_grid.copy(),
-            dv=tfg.dv,
-            dt=tfg.dt,
-            v_ref=tfg.v_ref,
-            v0=tfg.v0,
-            v0_idx=tfg.v0_idx,
-        )
-
-    @classmethod
     def create(
         cls,
         n: int,
         v_min: float,
         v_max: float,
         v0: float | None = None,
-        alias: int = 1,
     ) -> 'Grid':
         """
         Create a grid from frequency range specification.
@@ -88,9 +73,6 @@ class Grid:
             Maximum frequency [Hz].
         v0 : float, optional
             Comoving-frame reference frequency. Default is center frequency.
-        alias : int, optional
-            Number of harmonics supported for real-valued time domain.
-            Default is 1.
 
         Returns
         -------
@@ -98,23 +80,40 @@ class Grid:
             A new Grid instance.
 
         """
-        from pynlo.utility import TFGrid
+        # 1. 计算频率步长 (dv)
+        # 如果 v_min 到 v_max 是闭区间，则 dv = (v_max - v_min) / (n - 1)
+        dv = (v_max - v_min) / (n - 1)
 
-        tfg = TFGrid.FromFreqRange(n, v_min, v_max, alias=alias)
+        # 2. 生成单调递增的频率网格
+        v_grid = np.linspace(v_min, v_max, n)
 
+        # 3. 计算时间步长 (dt)
+        # 根据 FFT 关系: dt = 1 / (采样带宽)
+        dt = 1.0 / (n * dv)
+
+        # 4. 生成单调递增的时间网格
+        # 通常时间网格从 0 开始，跨度为 (n-1)*dt
+        t_grid = np.arange(n) * dt
+
+        # 5. 计算参考频率 (v_ref)
+        # v_ref 通常定义为带宽的中心
+        v_ref = (v_min + v_max) / 2.0
+
+        # 6. 处理共动框架参考频率 v0
         if v0 is None:
-            v0 = tfg.v_grid[tfg.n // 2]
+            # 默认取 v_grid 中间的元素
+            v0 = v_grid[n // 2]
 
-        # Find v0 index
-        v0_idx = np.argmin(np.abs(tfg.v_grid - v0))
+        # 寻找 v_grid 中最接近 v0 的索引
+        v0_idx = int(np.argmin(np.abs(v_grid - v0)))
 
         return cls(
-            n=tfg.n,
-            v_grid=tfg.v_grid.copy(),
-            t_grid=tfg.t_grid.copy(),
-            dv=tfg.dv,
-            dt=tfg.dt,
-            v_ref=tfg.v_ref,
-            v0=v0,
+            n=int(n),
+            v_grid=v_grid,
+            t_grid=t_grid,
+            dv=float(dv),
+            dt=float(dt),
+            v_ref=float(v_ref),
+            v0=float(v0),
             v0_idx=v0_idx,
         )

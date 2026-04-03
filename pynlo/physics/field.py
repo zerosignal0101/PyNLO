@@ -7,8 +7,6 @@ from __future__ import annotations
 
 __all__ = [
     "FieldState",
-    "from_pulse",
-    "to_pulse",
     # Pulse factories
     "create_gaussian",
     "create_sech",
@@ -27,7 +25,6 @@ from pynlo.physics.grid import Grid
 
 if TYPE_CHECKING:
     from pynlo.backends import ComputeContext
-    from pynlo.light import Pulse
 
 
 @dataclass
@@ -105,8 +102,7 @@ class FieldState:
             pass
 
         # Default to NumPy/mkl_fft
-        from pynlo.utility import fft
-        return fft.ifftshift(a_v, axis=-1)
+        return np.fft.ifftshift(a_v, axes=-1)
 
     def _to_monotonic_order(self, a_v) -> np.ndarray:
         """Convert from FFT to monotonic order."""
@@ -119,8 +115,7 @@ class FieldState:
             pass
 
         # Default to NumPy/mkl_fft
-        from pynlo.utility import fft
-        return fft.fftshift(a_v, axis=-1)
+        return np.fft.fftshift(a_v, axes=-1)
 
     @property
     def a_v_monotonic(self) -> np.ndarray:
@@ -146,8 +141,7 @@ class FieldState:
         a_t = ctx.fft.ifft(self.a_v, axis=-1, norm_scale=self.grid.dt)
 
         # Convert to monotonic order
-        from pynlo.utility import fft
-        return fft.fftshift(a_t, axis=-1)
+        return np.fft.fftshift(a_t, axes=-1)
 
     def copy(self) -> 'FieldState':
         """Create a copy of the field state without re-converting order."""
@@ -179,62 +173,6 @@ class FieldState:
     def energy(self) -> float:
         """Calculate pulse energy [J]."""
         return np.sum(np.abs(self.a_v)**2) * self.grid.dv
-
-
-def from_pulse(pulse) -> FieldState:
-    """
-    Create a FieldState from a Pulse object.
-
-    Parameters
-    ----------
-    pulse : Pulse
-        The pulse object.
-
-    Returns
-    -------
-    FieldState
-        A FieldState with the same spectral data.
-
-    """
-    grid = Grid.from_tfg(pulse)
-
-    return FieldState(
-        grid=grid,
-        a_v=pulse.a_v,
-        n_comp=1,
-        metadata={"pulse": pulse},
-    )
-
-
-def to_pulse(state: FieldState) -> 'Pulse':
-    """
-    Create a Pulse object from a FieldState.
-
-    Parameters
-    ----------
-    state : FieldState
-        The field state.
-
-    Returns
-    -------
-    Pulse
-        A Pulse object with the same spectral data.
-
-    """
-    from pynlo.light import Pulse
-
-    # Create new pulse with same grid parameters
-    pulse = Pulse(
-        n=state.grid.n,
-        v_ref=state.grid.v_ref,
-        dv=state.grid.dv,
-        v0=state.grid.v0,
-    )
-
-    # Set spectral amplitude (Pulse handles layout internally)
-    pulse.a_v = state.a_v_monotonic.squeeze()
-
-    return pulse
 
 
 # %% Pulse Factory Functions
@@ -290,9 +228,7 @@ def create_gaussian(
     a_t *= scale
 
     # Convert to frequency domain
-    from pynlo.utility import fft
-    a_v = fft.fft(fft.ifftshift(a_t), fsc=grid.dt)
-    a_v = fft.fftshift(a_v)
+    a_v = np.fft.fftshift(np.fft.fft(np.fft.ifftshift(a_t))) * grid.dt
 
     return FieldState(grid=grid, a_v=a_v, n_comp=1)
 
@@ -345,9 +281,7 @@ def create_sech(
     a_t *= scale
 
     # Convert to frequency domain
-    from pynlo.utility import fft
-    a_v = fft.fft(fft.ifftshift(a_t), fsc=grid.dt)
-    a_v = fft.fftshift(a_v)
+    a_v = np.fft.fftshift(np.fft.fft(np.fft.ifftshift(a_t))) * grid.dt
 
     return FieldState(grid=grid, a_v=a_v, n_comp=1)
 
@@ -400,9 +334,7 @@ def create_parabolic(
     a_t *= scale
 
     # Convert to frequency domain
-    from pynlo.utility import fft
-    a_v = fft.fft(fft.ifftshift(a_t), fsc=grid.dt)
-    a_v = fft.fftshift(a_v)
+    a_v = np.fft.fftshift(np.fft.fft(np.fft.ifftshift(a_t))) * grid.dt
 
     return FieldState(grid=grid, a_v=a_v, n_comp=1)
 
@@ -454,9 +386,7 @@ def create_lorentzian(
     a_t *= scale
 
     # Convert to frequency domain
-    from pynlo.utility import fft
-    a_v = fft.fft(fft.ifftshift(a_t), fsc=grid.dt)
-    a_v = fft.fftshift(a_v)
+    a_v = np.fft.fftshift(np.fft.fft(np.fft.ifftshift(a_t))) * grid.dt
 
     return FieldState(grid=grid, a_v=a_v, n_comp=1)
 
@@ -504,8 +434,6 @@ def create_cw(
     a_t *= scale
 
     # Convert to frequency domain
-    from pynlo.utility import fft
-    a_v = fft.fft(fft.ifftshift(a_t), fsc=grid.dt)
-    a_v = fft.fftshift(a_v)
+    a_v = np.fft.fftshift(np.fft.fft(np.fft.ifftshift(a_t))) * grid.dt
 
     return FieldState(grid=grid, a_v=a_v, n_comp=1)

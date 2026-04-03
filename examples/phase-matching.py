@@ -13,13 +13,16 @@ import numpy as np
 from scipy.constants import pi, c
 from matplotlib import pyplot as plt
 
-from pynlo.physics import Grid, FieldState
+from pynlo.physics import create_cw
 from pynlo.physics.equations import UPEEquation
 from pynlo.physics.solvers import Propagator, RK4IPStepper, AdaptiveController, SpectralRecorder
 from pynlo.physics.medium import PoledMediumProfile
 from pynlo.physics.effects import LinearOperatorImpl, UPENonlinearEffect
 from pynlo.backends import get_numpy_context
 from pynlo import utility as ut
+
+import warnings
+warnings.filterwarnings("ignore", message="iCCP")
 
 
 # %% CW Properties
@@ -38,16 +41,15 @@ v_max = 400e12  # 400 THz
 
 v0 = 200e12     # 200 THz
 p_avg = 100e-3  # 100 mW
-alias = 2       # anti-aliasing for chi2
 
-# Create old-style CW pulse to get grid parameters
-from pynlo.light import Pulse
-pulse = Pulse.CW(n_points, v_min, v_max, v0, p_avg, alias=alias)
+# Create CW field state for grid parameters
+cw = create_cw(n_points, v_min, v_max, v0, p_avg)
+grid = cw.grid
 
 # Index of the fundamental
-idx_fn = pulse.v0_idx
+idx_fn = grid.v0_idx
 # Index of the second harmonic
-idx_sh = np.abs(pulse.v_grid - 2*pulse.v0).argmin()
+idx_sh = np.abs(grid.v_grid - 2*grid.v0).argmin()
 
 
 # %% Mode Properties
@@ -87,13 +89,13 @@ n_n[0] = 2.14
 n_n[1] = .275 * 1e-15 # fs
 n_n[2] = -2.33 * 1e-15**2 # fs**2
 n_n[3] = 25.6 * 1e-15**3 # fs**3
-n = ut.taylor_series(pulse.v0, n_n)(pulse.v_grid)
-beta = n * 2*pi*pulse.v_grid/c
+n = ut.taylor_series(grid.v0, n_n)(grid.v_grid)
+beta = n * 2*pi*grid.v_grid/c
 
 #---- 2nd-order nonlinearity
 d_eff = 27e-12 # 27 pm / V
 chi2_eff = 2 * d_eff
-g2 = ut.chi2.g2_shg(pulse.v0, pulse.v_grid, n, a_eff, chi2_eff)
+g2 = ut.chi2.g2_shg(grid.v0, grid.v_grid, n, a_eff, chi2_eff)
 
 #---- Length Scale
 delta_beta = beta[idx_sh] - 2*beta[idx_fn]
@@ -144,24 +146,12 @@ z_invs, domains, poled = ut.chi2.domain_inversions(length, delta_beta)
 
 
 #---- Helper function to set up equation
-def setup_upe_equation(pulse, beta, g2, z_invs=None, gamma_val=0.0):
+def setup_upe_equation(grid, beta, g2, z_invs=None, gamma_val=0.0):
     """Setup UPE equation for chi2 simulation."""
     ctx = get_numpy_context()
 
-    # Create grid
-    grid = Grid(
-        n=pulse.v_grid.size,
-        v_grid=pulse.v_grid,
-        t_grid=pulse.t_grid,
-        dv=pulse.dv,
-        dt=pulse.dt,
-        v_ref=pulse.v_ref,
-        v0=pulse.v0,
-        v0_idx=pulse.v0_idx,
-    )
-
     # Compute beta1 at v0 for comoving frame transformation
-    dw = 2*pi * pulse.dv
+    dw = 2*pi * grid.dv
     def fdd(f, dx, idx):
         if idx == f.size - 1:
             return (3*f[idx] - 4*f[idx-1] + f[idx-2]) / (2*dx)
@@ -169,7 +159,7 @@ def setup_upe_equation(pulse, beta, g2, z_invs=None, gamma_val=0.0):
             return (-3*f[idx] + 4*f[idx+1] - f[idx+2]) / (2*dx)
         return (f[idx+1] - f[idx-1]) / (2*dx)
 
-    beta1_v0 = fdd(beta, dw, pulse.v0_idx)
+    beta1_v0 = fdd(beta, dw, grid.v0_idx)
 
     # Comoving frame transformation
     w_grid = 2*pi*grid.v_grid
@@ -213,15 +203,15 @@ def setup_upe_equation(pulse, beta, g2, z_invs=None, gamma_val=0.0):
     # Create equation
     equation = UPEEquation(grid, medium, linear, nonlinear)
 
-    return equation, grid
+    return equation
 
 
-def run_simulation(pulse, equation, grid, length, local_error=1e-9, n_records=100):
+def run_simulation(state, equation, length, local_error=1e-9, n_records=100):
     """Run UPE simulation and return results."""
     ctx = get_numpy_context()
 
-    # Create initial state from old pulse
-    initial_state = FieldState(grid=grid, a_v=pulse.a_v.copy(), n_comp=1)
+    # Use provided field state as initial state
+    initial_state = state
 
     # Set up propagator
     z_grid = np.linspace(0, length, n_records)
@@ -245,46 +235,46 @@ def run_simulation(pulse, equation, grid, length, local_error=1e-9, n_records=10
 
 #---- Simulate Quasi-Phase Matched
 print("\nSimulating Quasi-Phase Matched...")
-equation_qpm, grid_qpm = setup_upe_equation(pulse, beta, g2, z_invs=z_invs)
-res_qpm = run_simulation(pulse, equation_qpm, grid_qpm, length)
+equation_qpm = setup_upe_equation(grid, beta, g2, z_invs=z_invs)
+res_qpm = run_simulation(cw, equation_qpm, length)
 
 #---- Simulate Phase Mismatched
 print("Simulating Phase Mismatched...")
-equation_pmm, grid_pmm = setup_upe_equation(pulse, beta, g2, z_invs=None)
-res_pmm = run_simulation(pulse, equation_pmm, grid_pmm, length)
+equation_pmm = setup_upe_equation(grid, beta, g2, z_invs=None)
+res_pmm = run_simulation(cw, equation_pmm, length)
 
 
 #---- Plot Results
 fig = plt.figure("Phase Matching", clear=True)
 
 y_scale = ut.chi2.shg_conversion_efficiency(
-    pulse.v0, pulse.p_t.mean(), n[idx_fn], n[idx_sh], a_eff, d_eff, L_C,
+    grid.v0, p_avg, n[idx_fn], n[idx_sh], a_eff, d_eff, L_C,
     qpm_order=1)
 
-t_window = pulse.t_window
+t_window = grid.n * grid.dt
 
 # Phase mismatched
 plt.plot(
     res_pmm.z/L_C,
-    np.abs(res_pmm.a_v[:,idx_sh])**2 * pulse.dv/t_window/p_avg/y_scale,
+    np.abs(res_pmm.a_v[:,idx_sh])**2 * grid.dv/t_window/p_avg/y_scale,
     label="Phase Mismatched")
 
 # Quasi-phase matched
 plt.plot(
     res_qpm.z/L_C,
-    np.abs(res_qpm.a_v[:,idx_sh])**2 * pulse.dv/t_window/p_avg/y_scale,
+    np.abs(res_qpm.a_v[:,idx_sh])**2 * grid.dv/t_window/p_avg/y_scale,
     label="Quasi-Phase Matched")
 plt.ylim(plt.ylim())
 
 # Phase-matched conversion efficiency
 pm_con_eff = ut.chi2.shg_conversion_efficiency(
-    pulse.v0, pulse.p_t.mean(), n[idx_fn], n[idx_sh], a_eff, d_eff, res_qpm.z,
+    grid.v0, p_avg, n[idx_fn], n[idx_sh], a_eff, d_eff, res_qpm.z,
     qpm_order=0)
 plt.plot(res_qpm.z/L_C, pm_con_eff/y_scale, label="Phase Matched", zorder=-1)
 
 # Quasi-phase-matched conversion efficiency
 qpm_con_eff = ut.chi2.shg_conversion_efficiency(
-    pulse.v0, pulse.p_t.mean(), n[idx_fn], n[idx_sh], a_eff, d_eff, res_qpm.z,
+    grid.v0, p_avg, n[idx_fn], n[idx_sh], a_eff, d_eff, res_qpm.z,
     qpm_order=1)
 plt.plot(res_qpm.z/L_C, qpm_con_eff/y_scale, c="lightgrey", zorder=-1)
 
@@ -321,8 +311,8 @@ z_invs, domains, poled = ut.chi2.domain_inversions(length, delta_beta)
 
 #---- Simulate
 print("\nSimulating Pump Depletion...")
-equation, grid = setup_upe_equation(pulse, beta, g2, z_invs=z_invs)
-res = run_simulation(pulse, equation, grid, length, n_records=100)
+equation = setup_upe_equation(grid, beta, g2, z_invs=z_invs)
+res = run_simulation(cw, equation, length, n_records=100)
 
 
 #---- Plot Results
@@ -331,13 +321,13 @@ fig = plt.figure("Phase-Matched Pump Depletion", clear=True)
 # Second harmonic
 plt.plot(
     res.z/length,
-    100*np.abs(res.a_v[:,idx_sh])**2 * pulse.dv/t_window/p_avg,
+    100*np.abs(res.a_v[:,idx_sh])**2 * grid.dv/t_window/p_avg,
     label="Second Harmonic")
 plt.ylim(plt.ylim())
 
 # Undepleted-pump approximation
 con_eff = ut.chi2.shg_conversion_efficiency(
-    pulse.v0, pulse.p_t.mean(), n[idx_fn], n[idx_sh], a_eff, d_eff, res.z,
+    grid.v0, p_avg, n[idx_fn], n[idx_sh], a_eff, d_eff, res.z,
     qpm_order=1)
 plt.plot(
     res.z/length,
@@ -347,7 +337,7 @@ plt.plot(
 # Fundamental
 plt.plot(
     res.z/length,
-    100*np.abs(res.a_v[:,idx_fn])**2 * pulse.dv/t_window/p_avg,
+    100*np.abs(res.a_v[:,idx_fn])**2 * grid.dv/t_window/p_avg,
     label="Fundamental", c="k", zorder=-2)
 
 plt.legend()
