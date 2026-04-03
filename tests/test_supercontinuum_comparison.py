@@ -100,7 +100,9 @@ def run_supercontinuum_comparison():
     ctx = get_numpy_context()
 
     # Create grid independently
-    grid = Grid.create(n=n_points, v_min=v_min, v_max=v_max, v_comoving=v0)
+    # Note: v_center = (v_min + v_max) / 2 to match cdfredrick TFGrid behavior
+    v_center = (v_min + v_max) / 2
+    grid = Grid.create(n=n_points, v_center=v_center, bandwidth=v_max - v_min, v_comoving=v0)
 
     # Compute beta1 at v0 for comoving frame (independent calculation)
     def fdd(f, dx, idx):
