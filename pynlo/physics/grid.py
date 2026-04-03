@@ -68,9 +68,9 @@ class Grid:
         n : int
             Number of grid points.
         v_min : float
-            Minimum frequency [Hz].
+            Minimum frequency [Hz] (target, may be adjusted for centering).
         v_max : float
-            Maximum frequency [Hz].
+            Maximum frequency [Hz] (target, may be adjusted for centering).
         v0 : float, optional
             Comoving-frame reference frequency. Default is center frequency.
 
@@ -81,31 +81,32 @@ class Grid:
 
         """
         # 1. 计算频率步长 (dv)
-        # 如果 v_min 到 v_max 是闭区间，则 dv = (v_max - v_min) / (n - 1)
         dv = (v_max - v_min) / (n - 1)
 
-        # 2. 生成单调递增的频率网格
-        v_grid = np.linspace(v_min, v_max, n)
+        # 2. 计算参考频率 (v_ref) 并调整到 dv 的整数倍
+        v_ref = (v_min + v_max) / 2.0
+        ref_idx = round(v_ref / dv)
+        v_ref = ref_idx * dv
 
-        # 3. 计算时间步长 (dt)
-        # 根据 FFT 关系: dt = 1 / (采样带宽)
+        # 3. 生成以 v_ref 为中心的频率网格
+        # v_grid = v_ref + dv * (idx - n//2) for idx in [0, n-1]
+        v_grid = dv * (np.arange(n) - n // 2) + v_ref
+
+        # 4. 计算时间步长 (dt)
         dt = 1.0 / (n * dv)
 
-        # 4. 生成单调递增的时间网格
-        # 通常时间网格从 0 开始，跨度为 (n-1)*dt
-        t_grid = np.arange(n) * dt
-
-        # 5. 计算参考频率 (v_ref)
-        # v_ref 通常定义为带宽的中心
-        v_ref = (v_min + v_max) / 2.0
+        # 5. 生成时间网格 (以 0 为中心)
+        t_grid = dt * (np.arange(n) - n // 2)
 
         # 6. 处理共动框架参考频率 v0
         if v0 is None:
-            # 默认取 v_grid 中间的元素
             v0 = v_grid[n // 2]
-
-        # 寻找 v_grid 中最接近 v0 的索引
-        v0_idx = int(np.argmin(np.abs(v_grid - v0)))
+            v0_idx = n // 2
+        else:
+            # 找到 v_grid 中最接近 v0 的索引
+            v0_idx = int(np.argmin(np.abs(v_grid - v0)))
+            # 将 v0 调整为该网格点的值
+            v0 = v_grid[v0_idx]
 
         return cls(
             n=int(n),
