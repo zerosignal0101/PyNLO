@@ -31,6 +31,10 @@ class ArrayBackend(Protocol):
         """Create an array filled with zeros."""
         ...
 
+    def zeros_like(self, x: Any) -> Any:
+        """Create an array of zeros with the same shape and dtype as x."""
+        ...
+
     def empty(self, shape: Tuple[int, ...], dtype: Any) -> Any:
         """Create an uninitialized array."""
         ...

@@ -116,8 +116,7 @@ class SpectralRecorder:
         ctx: ComputeContext,
     ) -> None:
         """Record spectral field at current z."""
-        # Convert from FFT order to monotonic order for recording
-        a_v = ctx.fft.ifftshift(state.a_v, axes=-1)
+        a_v = state.a_v_monotonic
 
         if self._pre_allocated:
             self._z[self._idx] = z
@@ -223,8 +222,7 @@ class FullRecorder:
         ctx: ComputeContext,
     ) -> None:
         """Record both spectral and time fields at current z."""
-        # Convert from FFT order to monotonic order for recording
-        a_v = ctx.fft.ifftshift(state.a_v, axes=-1)
+        a_v = state.a_v_monotonic
         a_t = state.to_time(ctx)  # to_time already returns monotonic order
 
         if self._pre_allocated:

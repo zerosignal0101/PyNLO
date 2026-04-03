@@ -27,6 +27,10 @@ class ConstantMediumProfile(MediumProfile):
         Nonlinear parameter (in 1/(W*m)).
     r3 : array or None
         Raman response in frequency domain.
+    g2 : array or None
+        2nd-order nonlinear parameter (chi2).
+    g2_pol : float or None
+        Polarity sign for chi2 (+1 or -1 for QPM).
 
     """
 
@@ -34,6 +38,8 @@ class ConstantMediumProfile(MediumProfile):
     alpha_cm: Any | None = None
     gamma: float = 0.0
     r3: Any | None = None
+    g2: Any | None = None
+    g2_pol: float | None = None
 
     def evaluate(self, z: float) -> MediumSnapshot:
         """
@@ -56,4 +62,6 @@ class ConstantMediumProfile(MediumProfile):
             alpha_cm=self.alpha_cm,
             gamma=self.gamma,
             r3=self.r3,
+            g2=self.g2,
+            g2_pol=self.g2_pol,
         )

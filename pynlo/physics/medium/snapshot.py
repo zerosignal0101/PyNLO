@@ -30,6 +30,12 @@ class MediumSnapshot:
     r3 : array or None
         Raman response in frequency domain (for Kerr+Raman effects).
         None if Raman is not included.
+    g2 : array or None
+        2nd-order nonlinear parameter (chi2) for SHG/SFG/DFG processes.
+        None if chi2 is not included.
+    g2_pol : float or None
+        Polarity sign for chi2. +1 or -1 for quasi-phase matching.
+        None means no poling (constant sign).
 
     """
 
@@ -38,3 +44,5 @@ class MediumSnapshot:
     alpha_cm: Any | None = None
     gamma: float = 0.0
     r3: Any | None = None
+    g2: Any | None = None
+    g2_pol: float | None = None

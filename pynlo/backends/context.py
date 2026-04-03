@@ -9,6 +9,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+import numpy as np
+
 if TYPE_CHECKING:
     from typing import Tuple
 
@@ -91,7 +93,7 @@ class ComputeContext:
     array: ArrayBackend
     fft: FFTBackend
     device: str = "cpu"
-    complex_dtype: type = float
+    complex_dtype: type = np.complex128
     real_dtype: type = float
     workspace: WorkspaceManager | None = None
 
@@ -102,7 +104,7 @@ class ComputeContext:
     @classmethod
     def create_numpy(
         cls,
-        complex_dtype: type = float,
+        complex_dtype: type = np.complex128,
         real_dtype: type = float,
     ) -> 'ComputeContext':
         """Create a NumPy (CPU) compute context."""
@@ -122,7 +124,7 @@ class ComputeContext:
     @classmethod
     def create_cupy(
         cls,
-        complex_dtype: type = float,
+        complex_dtype: type = np.complex128,
         real_dtype: type = float,
     ) -> 'ComputeContext':
         """Create a CuPy (GPU) compute context."""

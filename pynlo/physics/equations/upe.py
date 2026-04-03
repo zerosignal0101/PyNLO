@@ -1,0 +1,83 @@
+# -*- coding: utf-8 -*-
+"""
+Unified Propagation Equation (UPE) for combined chi2 and chi3 nonlinearities.
+"""
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from pynlo.backends import ComputeContext
+    from pynlo.physics import Grid
+    from pynlo.physics.medium import MediumProfile
+    from pynlo.physics.effects.base import LinearOperator, NonlinearEffect
+
+
+class UPEEquation:
+    """... (类文档不变) ..."""
+
+    def __init__(
+        self,
+        grid: Grid,
+        medium: "MediumProfile",
+        linear: "LinearOperator",
+        nonlinear: "NonlinearEffect",
+    ):
+        self.grid = grid
+        self.medium = medium
+        self.linear = linear
+        self.nonlinear = nonlinear
+
+    @classmethod
+    def from_fiber(
+        cls,
+        grid: Grid,
+        beta_cm: Any,
+        gamma: float = 0.0,
+        alpha_cm: Any | None = None,
+        g2: Any | None = None,
+        g2_pol: float | None = None,
+        r3: Any | None = None,
+        alias: int = 2,
+        ctx: ComputeContext | None = None,
+    ) -> "UPEEquation":
+        """... (文档参数略微增加 alias, 其余不变) ..."""
+        if ctx is None:
+            from pynlo.backends import get_numpy_context
+            ctx = get_numpy_context()
+
+        # 均保持为 Monotonic order
+        beta_cm = ctx.array.asarray(beta_cm)
+        if alpha_cm is not None:
+            alpha_cm = ctx.array.asarray(alpha_cm)
+        if g2 is not None:
+            g2 = ctx.array.asarray(g2)
+        if r3 is not None:
+            r3 = ctx.array.asarray(r3)
+
+        if alpha_cm is not None:
+            kappa_cm = beta_cm + 1j * alpha_cm / 2
+        else:
+            kappa_cm = beta_cm
+
+        # LinearOperator 需要 FFT order
+        kappa_cm_fft = ctx.fft.ifftshift(kappa_cm)
+
+        from pynlo.physics.effects import LinearOperatorImpl
+        linear = LinearOperatorImpl(kappa_cm_fft, ctx)
+
+        # UPE 的非线性效应需要严格基于 Monotonic 的参数进行数组映射计算
+        # 不再提前对其进行 ifftshift
+        from pynlo.physics.effects import UPENonlinearEffect
+        nonlinear = UPENonlinearEffect(
+            gamma=gamma, 
+            g2=g2, 
+            g2_pol=g2_pol, 
+            r3=r3, 
+            alias=alias
+        )
+
+        from pynlo.physics.medium import ConstantMediumProfile
+        medium = ConstantMediumProfile(beta_cm, alpha_cm, gamma, r3, g2, g2_pol)
+
+        return cls(grid, medium, linear, nonlinear)

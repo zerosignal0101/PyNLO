@@ -40,6 +40,9 @@ class CuPyArrayBackend(ArrayBackend):
     def zeros(self, shape: Tuple[int, ...], dtype: Any) -> 'cp.ndarray':
         return cp.zeros(shape, dtype=dtype)
 
+    def zeros_like(self, x: 'cp.ndarray') -> 'cp.ndarray':
+        return cp.zeros_like(x)
+
     def empty(self, shape: Tuple[int, ...], dtype: Any) -> 'cp.ndarray':
         return cp.empty(shape, dtype=dtype)
 

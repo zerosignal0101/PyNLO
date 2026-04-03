@@ -29,6 +29,9 @@ class NumPyArrayBackend(ArrayBackend):
     def zeros(self, shape: Tuple[int, ...], dtype: Any) -> np.ndarray:
         return self.xp.zeros(shape, dtype=dtype)
 
+    def zeros_like(self, x: np.ndarray) -> np.ndarray:
+        return self.xp.zeros_like(x)
+
     def empty(self, shape: Tuple[int, ...], dtype: Any) -> np.ndarray:
         return self.xp.empty(shape, dtype=dtype)
 
