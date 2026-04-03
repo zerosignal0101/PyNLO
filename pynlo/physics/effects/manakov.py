@@ -77,20 +77,17 @@ class ManakovKerrEffect:
             The action of the Manakov nonlinear operator in frequency domain.
 
         """
-        # Get gamma from snapshot if z-dependent
+        # Get gamma from snapshot (use cached gamma_fft if available)
         if hasattr(snapshot, 'gamma') and snapshot.gamma is not None:
-            init_gamma = self.gamma
-            if np.isscalar(init_gamma) and np.isscalar(snapshot.gamma):
-                if snapshot.gamma != init_gamma:
-                    gamma_array = ctx.array.asarray(snapshot.gamma)
-                    if hasattr(gamma_array, 'shape') and len(gamma_array.shape) > 0:
-                        gamma = ctx.fft.ifftshift(gamma_array)
-                    else:
-                        gamma = gamma_array
-                else:
-                    gamma = init_gamma
+            if snapshot.gamma_fft is not None:
+                gamma = snapshot.gamma_fft
             else:
-                gamma = init_gamma
+                gamma_array = ctx.array.asarray(snapshot.gamma)
+                if hasattr(gamma_array, 'shape') and len(gamma_array.shape) > 0:
+                    gamma = ctx.fft.ifftshift(gamma_array)
+                else:
+                    gamma = gamma_array
+                snapshot.gamma_fft = gamma
         else:
             gamma = self.gamma
 
@@ -168,23 +165,21 @@ class ManakovKerrRamanEffect:
             The action of the Manakov Kerr+Raman operator.
 
         """
-        # Get gamma and Raman from snapshot or initialization
+        # Get gamma from snapshot (use cached gamma_fft if available)
         if hasattr(snapshot, 'gamma') and snapshot.gamma is not None:
-            init_gamma = self.gamma
-            if np.isscalar(init_gamma) and np.isscalar(snapshot.gamma):
-                if snapshot.gamma != init_gamma:
-                    gamma_array = ctx.array.asarray(snapshot.gamma)
-                    if hasattr(gamma_array, 'shape') and len(gamma_array.shape) > 0:
-                        gamma = ctx.fft.ifftshift(gamma_array)
-                    else:
-                        gamma = gamma_array
-                else:
-                    gamma = init_gamma
+            if snapshot.gamma_fft is not None:
+                gamma = snapshot.gamma_fft
             else:
-                gamma = init_gamma
+                gamma_array = ctx.array.asarray(snapshot.gamma)
+                if hasattr(gamma_array, 'shape') and len(gamma_array.shape) > 0:
+                    gamma = ctx.fft.ifftshift(gamma_array)
+                else:
+                    gamma = gamma_array
+                snapshot.gamma_fft = gamma
         else:
             gamma = self.gamma
 
+        # Get r3 from snapshot or use static
         if hasattr(snapshot, 'r3') and snapshot.r3 is not None:
             r3 = snapshot.r3
         else:

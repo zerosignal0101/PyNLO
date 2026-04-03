@@ -46,3 +46,6 @@ class MediumSnapshot:
     r3: Any | None = None
     g2: Any | None = None
     g2_pol: float | None = None
+    # Cached FFT-order versions for performance
+    gamma_fft: Any = None
+    r3_fft: Any = None

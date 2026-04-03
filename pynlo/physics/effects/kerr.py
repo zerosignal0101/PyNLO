@@ -64,23 +64,18 @@ class ScalarKerrEffect:
         """
         # Get gamma from snapshot if z-dependent, otherwise use initialization value
         if hasattr(snapshot, 'gamma') and snapshot.gamma is not None:
-            # Check if snapshot gamma is z-dependent (differs from init gamma)
-            init_gamma = self.gamma
-            # For scalar gamma, check if values differ
-            if np.isscalar(init_gamma) and np.isscalar(snapshot.gamma):
-                if snapshot.gamma != init_gamma:
-                    # Z-dependent gamma - convert to FFT order
-                    gamma_array = ctx.array.asarray(snapshot.gamma)
-                    if hasattr(gamma_array, 'shape') and len(gamma_array.shape) > 0:
-                        gamma = ctx.fft.ifftshift(gamma_array)
-                    else:
-                        gamma = gamma_array
-                else:
-                    # Same as init, use init gamma (already in right order)
-                    gamma = init_gamma
+            # Use cached gamma_fft if available, otherwise compute and cache
+            if snapshot.gamma_fft is not None:
+                gamma = snapshot.gamma_fft
             else:
-                # Array gamma - use init gamma (already in FFT order)
-                gamma = init_gamma
+                # Need to compute FFT-order gamma from snapshot.gamma
+                gamma_array = ctx.array.asarray(snapshot.gamma)
+                if hasattr(gamma_array, 'shape') and len(gamma_array.shape) > 0:
+                    gamma = ctx.fft.ifftshift(gamma_array)
+                else:
+                    gamma = gamma_array
+                # Cache for future calls with same snapshot
+                snapshot.gamma_fft = gamma
         else:
             gamma = self.gamma
 
@@ -150,27 +145,21 @@ class ScalarKerrRamanEffect:
             The action of the Kerr+Raman nonlinear operator.
 
         """
-        # Get gamma and Raman from snapshot or initialization
+        # Get gamma from snapshot (use cached gamma_fft if available)
         if hasattr(snapshot, 'gamma') and snapshot.gamma is not None:
-            # Check if snapshot gamma is z-dependent (differs from init gamma)
-            init_gamma = self.gamma
-            # For scalar gamma, check if values differ
-            if np.isscalar(init_gamma) and np.isscalar(snapshot.gamma):
-                if snapshot.gamma != init_gamma:
-                    # Z-dependent gamma - convert to FFT order
-                    gamma_array = ctx.array.asarray(snapshot.gamma)
-                    if hasattr(gamma_array, 'shape') and len(gamma_array.shape) > 0:
-                        gamma = ctx.fft.ifftshift(gamma_array)
-                    else:
-                        gamma = gamma_array
-                else:
-                    # Same as init, use init gamma (already in right order)
-                    gamma = init_gamma
+            if snapshot.gamma_fft is not None:
+                gamma = snapshot.gamma_fft
             else:
-                # Array gamma - use init gamma (already in FFT order)
-                gamma = init_gamma
+                gamma_array = ctx.array.asarray(snapshot.gamma)
+                if hasattr(gamma_array, 'shape') and len(gamma_array.shape) > 0:
+                    gamma = ctx.fft.ifftshift(gamma_array)
+                else:
+                    gamma = gamma_array
+                snapshot.gamma_fft = gamma
         else:
             gamma = self.gamma
+
+        # Get r3 from snapshot or use static
         if hasattr(snapshot, 'r3') and snapshot.r3 is not None:
             r3 = snapshot.r3
         else:
