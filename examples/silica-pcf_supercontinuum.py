@@ -19,19 +19,14 @@ import numpy as np
 from scipy.constants import pi, c
 from matplotlib import pyplot as plt
 
-import pynlo
+from pynlo.physics import Grid, FieldState, create_sech
+from pynlo.physics.equations import ScalarNLSEquation
+from pynlo.physics.solvers import Propagator, RK4IPStepper, AdaptiveController, SpectralRecorder
+from pynlo.backends import get_numpy_context
 from pynlo import utility as ut
 
 
 # %% Pulse Properties
-"""
-We start by initializing a hyperbolic secant pulse using one of the built-in
-pulse shapes of the `Pulse` class. The first few parameters constrain the
-frequency grid, the number of points and the frequency range, while the last
-three set the initial pulse properties, its center frequency, pulse energy, and
-pulse width.
-
-"""
 n_points = 2**12
 v_min = c/1500e-9   # 200 THz
 v_max = c/500e-9    # 600 THz
@@ -40,31 +35,11 @@ v0 = c/835e-9       # 360 THz
 e_p = 285e-12       # 285 pJ
 t_fwhm = 50e-15     # 50 fs
 
-pulse = pynlo.light.Pulse.Sech(n_points, v_min, v_max, v0, e_p, t_fwhm)
+# Create pulse using new factory function
+pulse = create_sech(n_points, v_min, v_max, v0, e_p, t_fwhm)
 
 
 # %% Mode Properties
-"""
-We next need to define both the linear and nonlinear properties of the
-waveguide. In this example, we are only given the waveguide properties at a
-single frequency so we must extrapolate to the rest of the frequency grid. For
-the beta parameter this is accomplished using a Taylor series, but for the
-nonlinearity we use the `gamma_to_g3` conversion function from the
-`utility.chi3` submodule. This function calculates the generalized 3rd-order
-nonlinear parameter (required by the PyNLO propagation models) from the gamma
-parameter and the optical shock time scale. If available, the nonlinear
-parameter can also be generated from the refractive index, effective area, and
-nonlinear susceptibility, see `utility.chi3` for more details. The Raman effect
-is implemented using the Raman response function given in section 2.3.3 of
-Agrawal.
-
-References
-----------
-Agrawal GP. Nonlinear Fiber Optics. Sixth ed. London; San Diego,
- CA;: Academic Press; 2019.
- https://doi.org/10.1016/B978-0-12-817042-7.00009-9
-
-"""
 length = 15e-2 # 15 cm
 
 #---- Phase Coefficient
@@ -79,79 +54,97 @@ beta_n[8] = -2.5495e-15 * 1e-12**8/1e3   # -2.5495e-15 ps**8 / km
 beta_n[9] = 3.0524e-18 * 1e-12**9/1e3    # 3.0524e-18 ps**9 / km
 beta_n[10] = -1.7140e-21 * 1e-12**10/1e3 # -1.7140e-21 ps**10 / km
 
-beta = ut.taylor_series(2*pi*pulse.v0, beta_n)(2*pi*pulse.v_grid)
+beta_w = ut.taylor_series(2*pi*pulse.grid.v0, beta_n)(2*pi*pulse.grid.v_grid)
 
-#---- 3rd-Order Nonlinearity
-gamma = 0.11        # 0.11 / W * m
-t_shock = 0.56e-15  # 0.56 fs
-g3 = ut.chi3.gamma_to_g3(pulse.v_grid, gamma, t_shock)
-
-# Raman effect
+#---- Raman effect
 r_weights = [0.245*(1-0.21), 12.2e-15, 32e-15] # resonant contribution
 b_weights = [0.245*0.21, 96e-15] # boson contribution
-rv_grid, raman = ut.chi3.raman(pulse.n, pulse.dt, r_weights, b_weights)
+rv_grid, raman = ut.chi3.raman(pulse.grid.n, pulse.grid.dt, r_weights, b_weights)
 
-mode = pynlo.medium.Mode(pulse.v_grid, beta, g3=g3, rv_grid=rv_grid, r3=raman)
+#---- Comoving frame transformation
+def fdd(f, dx, idx):
+    """2nd-order finite difference derivative."""
+    if idx == f.size - 1:
+        return (3*f[idx] - 4*f[idx-1] + f[idx-2]) / (2*dx)
+    if idx == 0:
+        return (-3*f[idx] + 4*f[idx+1] - f[idx+2]) / (2*dx)
+    return (f[idx+1] - f[idx-1]) / (2*dx)
+
+dw = 2*pi * pulse.grid.dv
+beta1_v0 = fdd(beta_w, dw, pulse.grid.v0_idx)
+w_grid_new = 2*pi*pulse.grid.v_grid
+beta_cm = beta_w - beta1_v0 * w_grid_new
+
+#---- Kerr nonlinearity with self-steepening
+gamma = 0.11        # 0.11 / W * m
+t_shock = 0.56e-15  # 0.56 fs
+v0_eff = 1/(2*pi*t_shock)
+gamma_array = gamma * pulse.grid.v_grid / v0_eff
 
 
-# %% Model
-"""
-The NLSE model is initialized with the pulse and mode objects defined above. At
-this stage we also estimate the optimal initial step size given a target local
-error.
+# %% Model and Simulation
+ctx = get_numpy_context()
 
-"""
-model = pynlo.model.NLSE(pulse, mode)
+equation = ScalarNLSEquation.from_fiber(
+    grid=pulse.grid,
+    beta_cm=beta_cm,
+    gamma=gamma_array,
+    alpha_cm=None,
+    r3=raman,
+    ctx=ctx,
+)
 
-#---- Estimate step size
-local_error = 1e-6
-dz = model.estimate_step_size(local_error=local_error)
+z_grid = np.linspace(0, length, 100)
 
+stepper = RK4IPStepper(equation)
+controller = AdaptiveController(tol=1e-7)
+recorder = SpectralRecorder()
+propagator = Propagator(enable_progress=True)
 
-# %% Simulate
-"""
-The model's `simulate` method runs the simulation. We input the total
-propagation length, the initial step size, local error, and the number of
-simulation steps we wish to record. We receive the output pulse and the
-propagations distance, pulse spectrum, and complex envelope at each record
-point. To view real-time simulation results (updated whenever the simulation
-reaches a record point), set the `plot` keyword to "time", "frq", or "wvl".
-
-"""
-pulse_out, z, a_t, a_v = model.simulate(
-    length, dz=dz, local_error=local_error, n_records=100, plot=None)
+print("Simulating supercontinuum generation...")
+result = propagator.run(
+    initial_state=pulse,
+    z_grid=z_grid,
+    equation=equation,
+    stepper=stepper,
+    controller=controller,
+    recorder=recorder,
+    ctx=ctx,
+)
 
 
 # %% Plot Results
-"""
-For comparison with Dudley, we plot the evolution in the time and wavelength
-domains. For accurate representation of the density, plotting over wavelength
-requires converting the power from a per Hz basis to a per m basis. This is
-accomplished by multiplying the frequency domain power spectral density by the
-ratio of the frequency and wavelength differentials. The power spectral density
-is then converted to decibel (dB) scale to increase the visible dynamic range.
+# Extract results
+z = result.z
+a_v = result.a_v  # shape: (n_records, n)
+a_t = np.zeros_like(a_v)
+for i in range(len(z)):
+    a_t[i] = ctx.fft.fftshift(ctx.fft.ifft(ctx.fft.ifftshift(a_v[i]), norm_scale=pulse.grid.dt))
 
-"""
+v_grid = pulse.grid.v_grid
+t_grid = pulse.grid.t_grid
+
 fig = plt.figure("Simulation Results", clear=True)
 ax0 = plt.subplot2grid((3,2), (0, 0), rowspan=1)
 ax1 = plt.subplot2grid((3,2), (0, 1), rowspan=1)
 ax2 = plt.subplot2grid((3,2), (1, 0), rowspan=2, sharex=ax0)
 ax3 = plt.subplot2grid((3,2), (1, 1), rowspan=2, sharex=ax1)
 
-p_l_dB = 10*np.log10(np.abs(a_v)**2 * model.dv_dl)
+dv_dl = v_grid**2/c  # power density conversion factor
+p_l_dB = 10*np.log10(np.abs(a_v)**2 * dv_dl)
 p_l_dB -= p_l_dB.max()
-ax0.plot(1e9*c/pulse.v_grid, p_l_dB[0], color="b")
-ax0.plot(1e9*c/pulse.v_grid, p_l_dB[-1], color="g")
-ax2.pcolormesh(1e9*c/pulse.v_grid, 1e3*z, p_l_dB,
+ax0.plot(1e9*c/v_grid, p_l_dB[0], color="b")
+ax0.plot(1e9*c/v_grid, p_l_dB[-1], color="g")
+ax2.pcolormesh(1e9*c/v_grid, 1e3*z, p_l_dB,
                vmin=-40.0, vmax=0, shading="auto")
 ax0.set_ylim(bottom=-50, top=10)
 ax2.set_xlabel('Wavelength (nm)')
 
 p_t_dB = 10*np.log10(np.abs(a_t)**2)
 p_t_dB -= p_t_dB.max()
-ax1.plot(1e12*pulse.t_grid, p_t_dB[0], color="b")
-ax1.plot(1e12*pulse.t_grid, p_t_dB[-1], color="g")
-ax3.pcolormesh(1e12*pulse.t_grid, 1e3*z, p_t_dB,
+ax1.plot(1e12*t_grid, p_t_dB[0], color="b")
+ax1.plot(1e12*t_grid, p_t_dB[-1], color="g")
+ax3.pcolormesh(1e12*t_grid, 1e3*z, p_t_dB,
                vmin=-40.0, vmax=0, shading="auto")
 ax1.set_ylim(bottom=-50, top=10)
 ax3.set_xlabel('Time (ps)')

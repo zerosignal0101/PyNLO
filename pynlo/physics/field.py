@@ -5,12 +5,23 @@ Field state representation for propagation.
 """
 from __future__ import annotations
 
-__all__ = ["FieldState", "from_pulse", "to_pulse"]
+__all__ = [
+    "FieldState",
+    "from_pulse",
+    "to_pulse",
+    # Pulse factories
+    "create_gaussian",
+    "create_sech",
+    "create_parabolic",
+    "create_lorentzian",
+    "create_cw",
+]
 
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Protocol, Any, Tuple
 
 import numpy as np
+from scipy.constants import pi
 
 from pynlo.physics.grid import Grid
 
@@ -224,3 +235,277 @@ def to_pulse(state: FieldState) -> 'Pulse':
     pulse.a_v = state.a_v_monotonic.squeeze()
 
     return pulse
+
+
+# %% Pulse Factory Functions
+
+def create_gaussian(
+    n: int,
+    v_min: float,
+    v_max: float,
+    v0: float,
+    e_p: float,
+    t_fwhm: float,
+    m: float = 1.0,
+) -> FieldState:
+    """
+    Create a Gaussian or super-Gaussian pulse.
+
+    Parameters
+    ----------
+    n : int
+        Number of grid points.
+    v_min : float
+        Minimum frequency [Hz].
+    v_max : float
+        Maximum frequency [Hz].
+    v0 : float
+        Center frequency [Hz].
+    e_p : float
+        Pulse energy [J].
+    t_fwhm : float
+        Full width at half maximum of power envelope [s].
+    m : float, optional
+        Super-Gaussian order. Default is 1 (standard Gaussian).
+
+    Returns
+    -------
+    FieldState
+        A field state with the Gaussian pulse.
+
+    """
+    assert t_fwhm > 0, "Pulse width must be greater than 0."
+
+    grid = Grid.create(n, v_min, v_max, v0=v0)
+
+    # Create pulse in time domain using super-Gaussian profile
+    t0 = t_fwhm / (2 * np.sqrt(np.log(2)))  # Gaussian parameter
+    p_t = np.exp(-2 * ((grid.t_grid / t0) ** 2) ** m)
+    phi_t = 2 * pi * (v0 - grid.v_ref) * grid.t_grid
+    a_t = np.sqrt(p_t) * np.exp(1j * phi_t)
+
+    # Normalize to target energy
+    energy = np.sum(p_t) * grid.dt
+    scale = np.sqrt(e_p / energy)
+    a_t *= scale
+
+    # Convert to frequency domain
+    from pynlo.utility import fft
+    a_v = fft.fft(fft.ifftshift(a_t), fsc=grid.dt)
+    a_v = fft.fftshift(a_v)
+
+    return FieldState(grid=grid, a_v=a_v, n_comp=1)
+
+
+def create_sech(
+    n: int,
+    v_min: float,
+    v_max: float,
+    v0: float,
+    e_p: float,
+    t_fwhm: float,
+) -> FieldState:
+    """
+    Create a hyperbolic secant pulse.
+
+    Parameters
+    ----------
+    n : int
+        Number of grid points.
+    v_min : float
+        Minimum frequency [Hz].
+    v_max : float
+        Maximum frequency [Hz].
+    v0 : float
+        Center frequency [Hz].
+    e_p : float
+        Pulse energy [J].
+    t_fwhm : float
+        Full width at half maximum of power envelope [s].
+
+    Returns
+    -------
+    FieldState
+        A field state with the sech pulse.
+
+    """
+    assert t_fwhm > 0, "Pulse width must be greater than 0."
+
+    grid = Grid.create(n, v_min, v_max, v0=v0)
+
+    # Hyperbolic secant parameter: sech^2(t/t0) has FWHM = 2*acosh(sqrt(2))*t0
+    t0 = t_fwhm / (2 * np.arccosh(2 ** 0.5))
+    p_t = (1 / np.cosh(grid.t_grid / t0)) ** 2
+    phi_t = 2 * pi * (v0 - grid.v_ref) * grid.t_grid
+    a_t = np.sqrt(p_t) * np.exp(1j * phi_t)
+
+    # Normalize to target energy
+    energy = np.sum(p_t) * grid.dt
+    scale = np.sqrt(e_p / energy)
+    a_t *= scale
+
+    # Convert to frequency domain
+    from pynlo.utility import fft
+    a_v = fft.fft(fft.ifftshift(a_t), fsc=grid.dt)
+    a_v = fft.fftshift(a_v)
+
+    return FieldState(grid=grid, a_v=a_v, n_comp=1)
+
+
+def create_parabolic(
+    n: int,
+    v_min: float,
+    v_max: float,
+    v0: float,
+    e_p: float,
+    t_fwhm: float,
+) -> FieldState:
+    """
+    Create a parabolic pulse.
+
+    Parameters
+    ----------
+    n : int
+        Number of grid points.
+    v_min : float
+        Minimum frequency [Hz].
+    v_max : float
+        Maximum frequency [Hz].
+    v0 : float
+        Center frequency [Hz].
+    e_p : float
+        Pulse energy [J].
+    t_fwhm : float
+        Full width at half maximum of power envelope [s].
+
+    Returns
+    -------
+    FieldState
+        A field state with the parabolic pulse.
+
+    """
+    assert t_fwhm > 0, "Pulse width must be greater than 0."
+
+    grid = Grid.create(n, v_min, v_max, v0=v0)
+
+    # Parabolic profile: 1 - (2t/t_fwhm)^2 for |t| < t_fwhm/2
+    p_t = 1 - 2 * (grid.t_grid / t_fwhm) ** 2
+    p_t[p_t < 0] = 0
+    phi_t = 2 * pi * (v0 - grid.v_ref) * grid.t_grid
+    a_t = np.sqrt(p_t) * np.exp(1j * phi_t)
+
+    # Normalize to target energy
+    energy = np.sum(p_t) * grid.dt
+    scale = np.sqrt(e_p / energy)
+    a_t *= scale
+
+    # Convert to frequency domain
+    from pynlo.utility import fft
+    a_v = fft.fft(fft.ifftshift(a_t), fsc=grid.dt)
+    a_v = fft.fftshift(a_v)
+
+    return FieldState(grid=grid, a_v=a_v, n_comp=1)
+
+
+def create_lorentzian(
+    n: int,
+    v_min: float,
+    v_max: float,
+    v0: float,
+    e_p: float,
+    t_fwhm: float,
+) -> FieldState:
+    """
+    Create a squared Lorentzian pulse.
+
+    Parameters
+    ----------
+    n : int
+        Number of grid points.
+    v_min : float
+        Minimum frequency [Hz].
+    v_max : float
+        Maximum frequency [Hz].
+    v0 : float
+        Center frequency [Hz].
+    e_p : float
+        Pulse energy [J].
+    t_fwhm : float
+        Full width at half maximum of power envelope [s].
+
+    Returns
+    -------
+    FieldState
+        A field state with the Lorentzian pulse.
+
+    """
+    assert t_fwhm > 0, "Pulse width must be greater than 0."
+
+    grid = Grid.create(n, v_min, v_max, v0=v0)
+
+    # Squared Lorentzian: (1/(1 + 4(2^0.5-1)(t/t_fwhm)^2))^-2
+    p_t = 1 / (1 + 4 * (2 ** 0.5 - 1) * (grid.t_grid / t_fwhm) ** 2) ** 2
+    phi_t = 2 * pi * (v0 - grid.v_ref) * grid.t_grid
+    a_t = np.sqrt(p_t) * np.exp(1j * phi_t)
+
+    # Normalize to target energy
+    energy = np.sum(p_t) * grid.dt
+    scale = np.sqrt(e_p / energy)
+    a_t *= scale
+
+    # Convert to frequency domain
+    from pynlo.utility import fft
+    a_v = fft.fft(fft.ifftshift(a_t), fsc=grid.dt)
+    a_v = fft.fftshift(a_v)
+
+    return FieldState(grid=grid, a_v=a_v, n_comp=1)
+
+
+def create_cw(
+    n: int,
+    v_min: float,
+    v_max: float,
+    v0: float,
+    p_avg: float,
+) -> FieldState:
+    """
+    Create a continuous wave (CW) field.
+
+    Parameters
+    ----------
+    n : int
+        Number of grid points.
+    v_min : float
+        Minimum frequency [Hz].
+    v_max : float
+        Maximum frequency [Hz].
+    v0 : float
+        Target CW frequency [Hz].
+    p_avg : float
+        Average power [W].
+
+    Returns
+    -------
+    FieldState
+        A field state with the CW field.
+
+    """
+    grid = Grid.create(n, v_min, v_max, v0=v0)
+
+    # CW is a constant amplitude in time domain
+    p_t = np.ones_like(grid.t_grid)
+    phi_t = 2 * pi * (v0 - grid.v_ref) * grid.t_grid
+    a_t = np.sqrt(p_t) * np.exp(1j * phi_t)
+
+    # Energy = p_avg * t_window
+    t_window = grid.n * grid.dt
+    e_p = p_avg * t_window
+    scale = np.sqrt(e_p / np.sum(p_t * grid.dt))
+    a_t *= scale
+
+    # Convert to frequency domain
+    from pynlo.utility import fft
+    a_v = fft.fft(fft.ifftshift(a_t), fsc=grid.dt)
+    a_v = fft.fftshift(a_v)
+
+    return FieldState(grid=grid, a_v=a_v, n_comp=1)
