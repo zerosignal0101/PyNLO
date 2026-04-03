@@ -111,8 +111,6 @@ class UPENonlinearEffect:
         if g2 is not None:
             a2_rv = ctx.fft.rfft(a2_rt, axis=-1, norm_scale=self.rdt * np.sqrt(2))
             # QPM 极化方向处理
-            # 当 g2_pol 传入 1.0 时： - 1.0 * g2 相当于原框架的 "-= g2"
-            # 当 g2_pol 传入 -1.0 时： - (-1.0) * g2 相当于原框架的 "+= g2"
             sign = g2_pol if g2_pol is not None else 1.0
             nl_v_mono = nl_v_mono - sign * g2 * a2_rv[..., self.rn_slice]
 

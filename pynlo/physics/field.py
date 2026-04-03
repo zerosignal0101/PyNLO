@@ -50,6 +50,9 @@ class FieldState:
         Labels for each component (e.g., ("x", "y") for polarizations).
     metadata : dict, optional
         Additional metadata about the state.
+    ctx : ComputeContext, optional
+        Compute context for backend array conversion. If provided, a_v
+        will be converted to the backend array type.
 
     """
     grid: Grid
@@ -57,9 +60,13 @@ class FieldState:
     n_comp: int = 1
     labels: tuple[str, ...] | None = None
     metadata: dict = field(default_factory=dict)
+    ctx: "ComputeContext | None" = None
 
     def __post_init__(self):
         """Ensure a_v is in FFT order and has correct shape."""
+        # Convert to backend array type if ctx is provided
+        if self.ctx is not None:
+            self.a_v = self.ctx.array.asarray(self.a_v)
         # Check if already a numpy/cupy array or convert
         if hasattr(self.a_v, '__array__') and hasattr(self.a_v, 'dtype'):
             # Already an array (numpy or cupy)
@@ -153,6 +160,7 @@ class FieldState:
         new_state.n_comp = self.n_comp
         new_state.labels = self.labels
         new_state.metadata = self.metadata.copy()
+        new_state.ctx = self.ctx  # Preserve compute context
         return new_state
 
     def normalize_energy(self, target_energy: float) -> None:
