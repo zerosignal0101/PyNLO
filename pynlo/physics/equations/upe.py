@@ -6,6 +6,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from pynlo.physics.equations import PropagationEquation
+
 if TYPE_CHECKING:
     from pynlo.backends import ComputeContext
     from pynlo.physics import Grid
@@ -13,8 +15,27 @@ if TYPE_CHECKING:
     from pynlo.physics.effects.base import LinearOperator, NonlinearEffect
 
 
-class UPEEquation:
-    """... (类文档不变) ..."""
+class UPEEquation(PropagationEquation):
+    """
+    Unified Propagation Equation (UPE) with both 2nd-order (chi2) and
+    3rd-order (chi3) nonlinearities.
+
+    The UPE models:
+    - chi2: SHG, SFG, DFG processes
+    - chi3: SPM, Raman processes
+
+    Parameters
+    ----------
+    grid : Grid
+        The frequency/time grid.
+    medium : MediumProfile
+        Medium properties (z-dependent).
+    linear : LinearOperator
+        Linear operator for dispersion and loss.
+    nonlinear : NonlinearEffect
+        Nonlinear effect (UPENonlinearEffect).
+
+    """
 
     def __init__(
         self,
