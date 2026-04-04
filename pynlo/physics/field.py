@@ -173,26 +173,27 @@ class FieldState:
             Target energy [J].
 
         """
-        current_energy = np.sum(np.abs(self.a_v)**2) * self.grid.dv
-        scale = (target_energy / current_energy)**0.5
+        current_energy = np.sum(np.abs(self.a_v) ** 2) * self.grid.dv
+        scale = (target_energy / current_energy) ** 0.5
         self.a_v *= scale
 
     @property
     def energy(self) -> float:
         """Calculate pulse energy [J]."""
-        return np.sum(np.abs(self.a_v)**2) * self.grid.dv
+        return np.sum(np.abs(self.a_v) ** 2) * self.grid.dv
 
 
 # %% Pulse Factory Functions
 
 def create_gaussian(
-    n: int,
-    v_min: float,
-    v_max: float,
-    v0: float,
-    e_p: float,
-    t_fwhm: float,
-    m: float = 1.0,
+        n: int,
+        v_min: float,
+        v_max: float,
+        v0: float,
+        e_p: float,
+        t_fwhm: float,
+        ctx: ComputeContext,
+        m: float = 1.0,
 ) -> FieldState:
     """
     Create a Gaussian or super-Gaussian pulse.
@@ -211,6 +212,8 @@ def create_gaussian(
         Pulse energy [J].
     t_fwhm : float
         Full width at half maximum of power envelope [s].
+    ctx : ComputeContext
+        Compute context for backend operations.
     m : float, optional
         Super-Gaussian order. Default is 1 (standard Gaussian).
 
@@ -238,16 +241,17 @@ def create_gaussian(
     # Convert to frequency domain
     a_v = np.fft.fftshift(np.fft.fft(np.fft.ifftshift(a_t))) * grid.dt
 
-    return FieldState(grid=grid, a_v=a_v, n_comp=1)
+    return FieldState(grid=grid, a_v=a_v, n_comp=1, ctx=ctx)
 
 
 def create_sech(
-    n: int,
-    v_min: float,
-    v_max: float,
-    v0: float,
-    e_p: float,
-    t_fwhm: float,
+        n: int,
+        v_min: float,
+        v_max: float,
+        v0: float,
+        e_p: float,
+        t_fwhm: float,
+        ctx: ComputeContext,
 ) -> FieldState:
     """
     Create a hyperbolic secant pulse.
@@ -266,6 +270,8 @@ def create_sech(
         Pulse energy [J].
     t_fwhm : float
         Full width at half maximum of power envelope [s].
+    ctx : ComputeContext
+        Compute context for backend operations.
 
     Returns
     -------
@@ -291,16 +297,17 @@ def create_sech(
     # Convert to frequency domain
     a_v = np.fft.fftshift(np.fft.fft(np.fft.ifftshift(a_t))) * grid.dt
 
-    return FieldState(grid=grid, a_v=a_v, n_comp=1)
+    return FieldState(grid=grid, a_v=a_v, n_comp=1, ctx=ctx)
 
 
 def create_parabolic(
-    n: int,
-    v_min: float,
-    v_max: float,
-    v0: float,
-    e_p: float,
-    t_fwhm: float,
+        n: int,
+        v_min: float,
+        v_max: float,
+        v0: float,
+        e_p: float,
+        t_fwhm: float,
+        ctx: ComputeContext,
 ) -> FieldState:
     """
     Create a parabolic pulse.
@@ -319,6 +326,8 @@ def create_parabolic(
         Pulse energy [J].
     t_fwhm : float
         Full width at half maximum of power envelope [s].
+    ctx : ComputeContext
+        Compute context for backend operations.
 
     Returns
     -------
@@ -344,16 +353,17 @@ def create_parabolic(
     # Convert to frequency domain
     a_v = np.fft.fftshift(np.fft.fft(np.fft.ifftshift(a_t))) * grid.dt
 
-    return FieldState(grid=grid, a_v=a_v, n_comp=1)
+    return FieldState(grid=grid, a_v=a_v, n_comp=1, ctx=ctx)
 
 
 def create_lorentzian(
-    n: int,
-    v_min: float,
-    v_max: float,
-    v0: float,
-    e_p: float,
-    t_fwhm: float,
+        n: int,
+        v_min: float,
+        v_max: float,
+        v0: float,
+        e_p: float,
+        t_fwhm: float,
+        ctx: ComputeContext
 ) -> FieldState:
     """
     Create a squared Lorentzian pulse.
@@ -372,6 +382,8 @@ def create_lorentzian(
         Pulse energy [J].
     t_fwhm : float
         Full width at half maximum of power envelope [s].
+    ctx : ComputeContext
+        Compute context for backend operations.
 
     Returns
     -------
@@ -396,15 +408,16 @@ def create_lorentzian(
     # Convert to frequency domain
     a_v = np.fft.fftshift(np.fft.fft(np.fft.ifftshift(a_t))) * grid.dt
 
-    return FieldState(grid=grid, a_v=a_v, n_comp=1)
+    return FieldState(grid=grid, a_v=a_v, n_comp=1, ctx=ctx)
 
 
 def create_cw(
-    n: int,
-    v_min: float,
-    v_max: float,
-    v0: float,
-    p_avg: float,
+        n: int,
+        v_min: float,
+        v_max: float,
+        v0: float,
+        p_avg: float,
+        ctx: ComputeContext
 ) -> FieldState:
     """
     Create a continuous wave (CW) field.
@@ -421,6 +434,8 @@ def create_cw(
         Target CW frequency [Hz].
     p_avg : float
         Average power [W].
+    ctx : ComputeContext
+        Compute context for backend operations.
 
     Returns
     -------
@@ -444,4 +459,4 @@ def create_cw(
     # Convert to frequency domain
     a_v = np.fft.fftshift(np.fft.fft(np.fft.ifftshift(a_t))) * grid.dt
 
-    return FieldState(grid=grid, a_v=a_v, n_comp=1)
+    return FieldState(grid=grid, a_v=a_v, n_comp=1, ctx=ctx)

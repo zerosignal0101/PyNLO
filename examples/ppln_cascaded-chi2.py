@@ -26,7 +26,7 @@ from pynlo.physics.equations import UPEEquation
 from pynlo.physics.solvers import Propagator, RK4IPStepper, AdaptiveController, SpectralRecorder
 from pynlo.physics.medium import PoledMediumProfile
 from pynlo.physics.effects import LinearOperatorImpl, UPENonlinearEffect
-from pynlo.backends import get_numpy_context
+from pynlo.backends import get_numpy_context, get_cupy_context
 from pynlo import utility as ut
 
 import warnings
@@ -51,8 +51,11 @@ v0 = c/1580e-9      # c / 1580 nm
 e_p = 1e-9          # 1 nJ
 t_fwhm = 50e-15     # 50 fs
 
+# Get compute context
+ctx = get_cupy_context()
+
 # Create pulse using new factory function
-pulse = create_gaussian(n_points, v_min, v_max, v0, e_p, t_fwhm)
+pulse = create_gaussian(n_points, v_min, v_max, v0, e_p, t_fwhm, ctx)
 
 
 # %% Mode Properties
@@ -121,8 +124,6 @@ The equation uses a PoledMediumProfile to handle the quasi-phase-matching (QPM)
 through periodic domain inversions.
 
 """
-# Get compute context
-ctx = get_numpy_context()
 grid = pulse.grid
 
 # Compute beta1 at v_comoving_grid for comoving frame transformation
@@ -224,7 +225,10 @@ a_v = result.a_v  # shape: (n_records, n)
 # Compute time domain
 a_t = np.zeros_like(a_v)
 for i in range(len(z)):
-    a_t[i] = ctx.fft.fftshift(ctx.fft.ifft(ctx.fft.ifftshift(a_v[i]), norm_scale=grid.dt))
+    a_t_i = ctx.fft.fftshift(ctx.fft.ifft(ctx.fft.ifftshift(a_v[i]), norm_scale=grid.dt))
+    if hasattr(a_t_i, 'get'):
+        a_t_i = a_t_i.get()
+    a_t[i] = a_t_i
 
 v_grid = grid.v_grid
 t_grid = grid.t_grid

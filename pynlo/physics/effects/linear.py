@@ -30,7 +30,7 @@ class LinearOperatorImpl:
     """
 
     def __init__(self, kappa_comoving_fft: Any, ctx: ComputeContext):
-        self.kappa_comoving_fft = kappa_comoving_fft
+        self.kappa_comoving_fft = ctx.array.asarray(kappa_comoving_fft)
         self.ctx = ctx
 
     def half_step(self, dz: float) -> Any:

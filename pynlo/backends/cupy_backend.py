@@ -143,4 +143,6 @@ class CuPyFFTBackend(FFTBackend):
         return cp.fft.ifftshift(x, axes=axes)
 
     def next_fast_len(self, n: int) -> int:
-        return cp.fft.next_fast_len(n)
+        # CuPy's cp.fft does not expose next_fast_len; use scipy.fft
+        from scipy.fft import next_fast_len
+        return next_fast_len(n)
