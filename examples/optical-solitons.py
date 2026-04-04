@@ -40,7 +40,10 @@ v0 = 300e12     # 300 THz
 e_p = N**2 / (gamma/np.abs(beta2) * T0/2)
 t_fwhm = np.arccosh(2**0.5) * 2*T0
 
-pulse = create_sech(n_points, v_min, v_max, v0, e_p, t_fwhm)
+# Get context (use numpy for this example)
+ctx = get_numpy_context()
+
+pulse = create_sech(n_points, v_min, v_max, v0, e_p, t_fwhm, ctx)
 
 
 #---- Length Scales
@@ -57,8 +60,11 @@ print("Compression Length \t= {:.3g} m".format(L_0))
 
 
 # Helper function to setup equation
-def setup_nlse(pulse, beta_n, gamma_val, raman=None):
+def setup_nlse(pulse, beta_n, gamma_val, raman=None, ctx=None):
     """Setup NLSE equation from pulse and mode parameters."""
+    if ctx is None:
+        ctx = get_numpy_context()
+
     beta_w = ut.taylor_series(2 * pi * pulse.grid.v_comoving_grid, beta_n)(2 * pi * pulse.grid.v_grid)
 
     # Comoving frame
@@ -74,8 +80,6 @@ def setup_nlse(pulse, beta_n, gamma_val, raman=None):
     w_grid = 2*pi*pulse.grid.v_grid
     beta_comoving = beta_w - beta1_v0 * w_grid
 
-    ctx = get_numpy_context()
-
     equation = ScalarNLSEquation.from_fiber(
         grid=pulse.grid,
         beta_comoving=beta_comoving,
@@ -87,9 +91,10 @@ def setup_nlse(pulse, beta_n, gamma_val, raman=None):
     return equation
 
 
-def simulate(equation, pulse, z_grid, tol=1e-6):
+def simulate(equation, pulse, z_grid, tol=1e-6, ctx=None):
     """Run simulation and return results."""
-    ctx = get_numpy_context()
+    if ctx is None:
+        ctx = get_numpy_context()
     stepper = RK4IPStepper(equation)
     controller = AdaptiveController(tol=tol)
     recorder = SpectralRecorder()
@@ -118,8 +123,8 @@ beta_n[2] = beta2
 # 3rd-Order Nonlinearity (no self-steepening for simplicity)
 gamma_val = gamma  # scalar gamma
 
-equation = setup_nlse(pulse, beta_n, gamma_val)
-result = simulate(equation, pulse, z_grid)
+equation = setup_nlse(pulse, beta_n, gamma_val, ctx=ctx)
+result = simulate(equation, pulse, z_grid, ctx=ctx)
 
 # Extract results
 z = result.z
@@ -178,10 +183,10 @@ beta_n[2] = beta2
 beta_n[3] = 0.1 * 1e-12**3/1e3 # 0.1 ps**3/km
 
 # Reset pulse
-pulse = create_sech(n_points, v_min, v_max, v0, e_p, t_fwhm)
+pulse = create_sech(n_points, v_min, v_max, v0, e_p, t_fwhm, ctx)
 
-equation = setup_nlse(pulse, beta_n, gamma_val)
-result = simulate(equation, pulse, z_grid)
+equation = setup_nlse(pulse, beta_n, gamma_val, ctx=ctx)
+result = simulate(equation, pulse, z_grid, ctx=ctx)
 
 z = result.z
 a_v = result.a_v
@@ -234,15 +239,15 @@ beta_n = 3*[0]
 beta_n[2] = beta2
 
 # Reset pulse
-pulse = create_sech(n_points, v_min, v_max, v0, e_p, t_fwhm)
+pulse = create_sech(n_points, v_min, v_max, v0, e_p, t_fwhm, ctx)
 
 # Raman effect
 r_weights = [0.245*(1-0.21), 12.2e-15, 32e-15] # resonant contribution
 b_weights = [0.245*0.21, 96e-15] # boson contribution
 rv_grid, raman = ut.chi3.raman(pulse.grid.n, pulse.grid.dt, r_weights, b_weights)
 
-equation = setup_nlse(pulse, beta_n, gamma_val, raman=raman)
-result = simulate(equation, pulse, z_grid)
+equation = setup_nlse(pulse, beta_n, gamma_val, raman=raman, ctx=ctx)
+result = simulate(equation, pulse, z_grid, ctx=ctx)
 
 z = result.z
 a_v = result.a_v

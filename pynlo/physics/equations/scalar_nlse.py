@@ -136,6 +136,6 @@ class ScalarNLSEquation:
         # Create constant medium profile
         # Note: use original gamma (monotonic) for the profile
         from pynlo.physics.medium import ConstantMediumProfile
-        medium = ConstantMediumProfile(beta_comoving, alpha_comoving, gamma, r3)
+        medium = ConstantMediumProfile(beta_comoving, alpha_comoving, gamma, r3, ctx=ctx)
 
         return cls(grid, medium, linear, nonlinear)

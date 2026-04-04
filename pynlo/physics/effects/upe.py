@@ -63,9 +63,12 @@ class UPENonlinearEffect:
                 self._r3_static = self._ctx.array.asarray(self._r3_static)
 
     def _init_grids(self, grid: Grid, ctx: ComputeContext):
-        """Initialize the real-valued grid parameters dynamically."""
-        self.w_grid_mono = 2 * np.pi * ctx.array.asarray(grid.v_grid)
-        
+        """Initialize the real-valued grid parameters and pre-allocate reusable buffers."""
+        w_grid_ctx = ctx.array.asarray(2 * np.pi * grid.v_grid)
+        self.w_grid_mono = w_grid_ctx
+        # Pre-compute 1.5 * w_grid_mono for g3 calculation
+        self._w_grid_1p5 = 1.5 * w_grid_ctx
+
         ref_idx = round(grid.v_ref / grid.dv)
         if ref_idx < grid.n // 2 + 1:
             ref_idx = grid.n // 2 + 1
@@ -82,7 +85,28 @@ class UPENonlinearEffect:
 
         self.rn_points = int(ctx.fft.next_fast_len(int(rn_points)))
         self.rdt = 1 / (self.rn_points * grid.dv)
+
+        # Pre-allocate reusable buffers
+        self._buf_shape = None
+        self._buf_nl_v_shape = None
+        self._buf_a_rv = None
+        self._buf_nl_v_mono = None
+
         self._rn_initialized = True
+
+    def _ensure_buffers(self, a_v_mono_shape: tuple, ctx: ComputeContext):
+        """Ensure reusable buffers are allocated for the given shape."""
+        rv_shape = list(a_v_mono_shape)
+        rv_shape[-1] = self.rn_points // 2 + 1
+        rv_shape_t = tuple(rv_shape)
+
+        if self._buf_a_rv is None or rv_shape_t != self._buf_shape:
+            self._buf_a_rv = ctx.array.zeros(rv_shape_t, dtype=ctx.complex_dtype)
+            self._buf_shape = rv_shape_t
+
+        if self._buf_nl_v_mono is None or a_v_mono_shape != self._buf_nl_v_shape:
+            self._buf_nl_v_mono = ctx.array.zeros(a_v_mono_shape, dtype=ctx.complex_dtype)
+            self._buf_nl_v_shape = a_v_mono_shape
 
     def evaluate(
         self,
@@ -98,21 +122,23 @@ class UPENonlinearEffect:
         # 1. 物理场转换：由 FFT order 转换回 Monotonic order 以对齐绝对频率位置
         a_v_mono = ctx.fft.fftshift(a_v, axes=-1)
 
-        # 获取正确的形状，以支持 n_comp > 1
-        rv_shape = list(a_v_mono.shape)
-        rv_shape[-1] = self.rn_points // 2 + 1
+        # 2. 确保缓冲区已分配
+        self._ensure_buffers(a_v_mono.shape, ctx)
 
-        # 2. 映射到实数频域网格 (0 -> Nyquist)
-        a_rv = ctx.array.zeros(tuple(rv_shape), dtype=ctx.complex_dtype)
-        a_rv[..., self.rn_slice] = a_v_mono
+        # 3. 映射到实数频域网格 (0 -> Nyquist)
+        self._buf_a_rv.fill(0)
+        self._buf_a_rv[..., self.rn_slice] = a_v_mono
+        a_rv = self._buf_a_rv
 
-        # 3. 变换到真实电场的时域 (使用带 sqrt(2) 的尺度缩放以保持能量守恒)
+        # 4. 变换到真实电场的时域
         a_rt = ctx.fft.irfft(a_rv, n=self.rn_points, axis=-1, norm_scale=self.rdt * np.sqrt(2))
 
         # 求时域实数场的平方
         a2_rt = a_rt * a_rt
 
-        nl_v_mono = ctx.array.zeros_like(a_v_mono)
+        # 5. 清零并复用 nl_v_mono 缓冲区
+        self._buf_nl_v_mono.fill(0)
+        nl_v_mono = self._buf_nl_v_mono
 
         # ---- 2nd-Order Nonlinearity (chi2) ----
         g2 = self._resolve_g2(snapshot)
@@ -120,7 +146,6 @@ class UPENonlinearEffect:
 
         if g2 is not None:
             a2_rv = ctx.fft.rfft(a2_rt, axis=-1, norm_scale=self.rdt * np.sqrt(2))
-            # QPM 极化方向处理
             sign = g2_pol if g2_pol is not None else 1.0
             nl_v_mono = nl_v_mono - sign * g2 * a2_rv[..., self.rn_slice]
 
@@ -130,7 +155,6 @@ class UPENonlinearEffect:
 
         if g3 is not None:
             if r3 is not None:
-                # Raman 卷积
                 a2_rv_r3 = ctx.fft.rfft(a2_rt, axis=-1, norm_scale=self.rdt) if g2 is None else a2_rv / np.sqrt(2)
                 a2r_rv = r3 * a2_rv_r3
                 a2_rt_r3 = ctx.fft.irfft(a2r_rv, n=self.rn_points, axis=-1, norm_scale=self.rdt)
@@ -142,7 +166,6 @@ class UPENonlinearEffect:
             nl_v_mono = nl_v_mono - g3 * a3_rv[..., self.rn_slice]
 
         # ---- Final Nonlinear Response ----
-        # 应用 i * omega 微分算子
         nl_v_mono = 1j * self.w_grid_mono * nl_v_mono
 
         # 变回内部求解器使用的 FFT order
@@ -157,8 +180,7 @@ class UPENonlinearEffect:
             gamma = self.gamma
 
         if gamma is not None:
-            # UPE 使用 g3 进行求解，因此需要在局部将 gamma 退化为 g3
-            return gamma / (1.5 * self.w_grid_mono)
+            return gamma / self._w_grid_1p5
         return None
 
     def _resolve_g2(self, snapshot: MediumSnapshot) -> Any:

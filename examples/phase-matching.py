@@ -42,8 +42,11 @@ v_max = 400e12 # 400 THz
 v0 = 200e12     # 200 THz (fundamental), 2*v0 = 400 THz (second harmonic)
 p_avg = 100e-3  # 100 mW
 
+# Get context (use numpy for this example)
+ctx = get_numpy_context()
+
 # Create CW field state for grid parameters
-cw = create_cw(n_points, v_min, v_max, v0, p_avg)
+cw = create_cw(n_points, v_min, v_max, v0, p_avg, ctx)
 grid = cw.grid
 
 # Index of the fundamental
@@ -146,9 +149,10 @@ z_invs, domains, poled = ut.chi2.domain_inversions(length, delta_beta)
 
 
 #---- Helper function to set up equation
-def setup_upe_equation(grid, beta, g2, z_invs=None, gamma_val=0.0):
+def setup_upe_equation(grid, beta, g2, z_invs=None, gamma_val=None, ctx=None):
     """Setup UPE equation for chi2 simulation."""
-    ctx = get_numpy_context()
+    if ctx is None:
+        ctx = get_numpy_context()
 
     # Compute beta1 at v_comoving_grid for comoving frame transformation
     dw = 2*pi * grid.dv
@@ -176,6 +180,7 @@ def setup_upe_equation(grid, beta, g2, z_invs=None, gamma_val=0.0):
         g2_pol=1.0,
         r3=None,
         alias=2,
+        ctx=ctx,
     )
 
     # Medium profile (poled or constant)
@@ -188,6 +193,7 @@ def setup_upe_equation(grid, beta, g2, z_invs=None, gamma_val=0.0):
             g2=g2,
             z_invs=z_invs,
             default_pol=1.0,
+            ctx=ctx,
         )
     else:
         from pynlo.physics.medium import ConstantMediumProfile
@@ -198,6 +204,7 @@ def setup_upe_equation(grid, beta, g2, z_invs=None, gamma_val=0.0):
             r3=None,
             g2=g2,
             g2_pol=1.0,
+            ctx=ctx,
         )
 
     # Create equation
@@ -235,12 +242,12 @@ def run_simulation(state, equation, length, local_error=1e-9, n_records=100):
 
 #---- Simulate Quasi-Phase Matched
 print("\nSimulating Quasi-Phase Matched...")
-equation_qpm = setup_upe_equation(grid, beta, g2, z_invs=z_invs)
+equation_qpm = setup_upe_equation(grid, beta, g2, z_invs=z_invs, ctx=ctx)
 res_qpm = run_simulation(cw, equation_qpm, length)
 
 #---- Simulate Phase Mismatched
 print("Simulating Phase Mismatched...")
-equation_pmm = setup_upe_equation(grid, beta, g2, z_invs=None)
+equation_pmm = setup_upe_equation(grid, beta, g2, z_invs=None, ctx=ctx)
 res_pmm = run_simulation(cw, equation_pmm, length)
 
 
@@ -311,7 +318,7 @@ z_invs, domains, poled = ut.chi2.domain_inversions(length, delta_beta)
 
 #---- Simulate
 print("\nSimulating Pump Depletion...")
-equation = setup_upe_equation(grid, beta, g2, z_invs=z_invs)
+equation = setup_upe_equation(grid, beta, g2, z_invs=z_invs, ctx=ctx)
 res = run_simulation(cw, equation, length, n_records=100)
 
 

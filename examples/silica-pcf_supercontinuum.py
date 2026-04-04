@@ -38,8 +38,11 @@ v0 = c/835e-9       # 360 THz
 e_p = 285e-12       # 285 pJ
 t_fwhm = 50e-15     # 50 fs
 
+# Get context
+ctx = get_numpy_context()
+
 # Create pulse using new factory function
-pulse = create_sech(n_points, v_min, v_max, v0, e_p, t_fwhm)
+pulse = create_sech(n_points, v_min, v_max, v0, e_p, t_fwhm, ctx)
 
 
 # %% Mode Properties
@@ -86,8 +89,6 @@ gamma_array = gamma * pulse.grid.v_grid / v0_eff
 
 
 # %% Model and Simulation
-ctx = get_numpy_context()
-
 equation = ScalarNLSEquation.from_fiber(
     grid=pulse.grid,
     beta_comoving=beta_comoving,
