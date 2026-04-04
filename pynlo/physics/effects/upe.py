@@ -43,14 +43,24 @@ class UPENonlinearEffect:
         g2_pol: float | None = None,
         r3: Any | None = None,
         alias: int = 2,
+        ctx: Any = None,
     ):
         self.gamma = gamma
         self.g2 = g2
         self.g2_pol = g2_pol
         self._r3_static = r3
         self.alias = alias
-        
+        self._ctx = ctx
+
         self._rn_initialized = False
+        # Pre-convert arrays to ctx format once
+        if self._ctx is not None:
+            if self.gamma is not None and hasattr(self.gamma, '__iter__'):
+                self.gamma = self._ctx.array.asarray(self.gamma)
+            if self.g2 is not None:
+                self.g2 = self._ctx.array.asarray(self.g2)
+            if self._r3_static is not None:
+                self._r3_static = self._ctx.array.asarray(self._r3_static)
 
     def _init_grids(self, grid: Grid, ctx: ComputeContext):
         """Initialize the real-valued grid parameters dynamically."""
@@ -105,7 +115,7 @@ class UPENonlinearEffect:
         nl_v_mono = ctx.array.zeros_like(a_v_mono)
 
         # ---- 2nd-Order Nonlinearity (chi2) ----
-        g2 = self._resolve_g2(snapshot, ctx)
+        g2 = self._resolve_g2(snapshot)
         g2_pol = self._resolve_g2_pol(snapshot)
 
         if g2 is not None:
@@ -115,8 +125,8 @@ class UPENonlinearEffect:
             nl_v_mono = nl_v_mono - sign * g2 * a2_rv[..., self.rn_slice]
 
         # ---- 3rd-Order Nonlinearity (chi3) ----
-        g3 = self._resolve_g3(snapshot, ctx)
-        r3 = self._resolve_r3(snapshot, ctx)
+        g3 = self._resolve_g3(snapshot)
+        r3 = self._resolve_r3(snapshot)
 
         if g3 is not None:
             if r3 is not None:
@@ -139,40 +149,29 @@ class UPENonlinearEffect:
         nl_v_fft = ctx.fft.ifftshift(nl_v_mono, axes=-1)
         return nl_v_fft
 
-    def _resolve_g3(self, snapshot: MediumSnapshot, ctx: ComputeContext) -> Any:
+    def _resolve_g3(self, snapshot: MediumSnapshot) -> Any:
         gamma = None
-        if hasattr(snapshot, 'gamma') and snapshot.gamma is not None and np.any(snapshot.gamma != 0):
+        if hasattr(snapshot, 'gamma') and snapshot.gamma is not None:
             gamma = snapshot.gamma
         elif self.gamma is not None and np.any(self.gamma != 0):
             gamma = self.gamma
 
         if gamma is not None:
-            gamma_array = ctx.array.asarray(gamma)
             # UPE 使用 g3 进行求解，因此需要在局部将 gamma 退化为 g3
-            return gamma_array / (1.5 * self.w_grid_mono)
+            return gamma / (1.5 * self.w_grid_mono)
         return None
 
-    def _resolve_g2(self, snapshot: MediumSnapshot, ctx: ComputeContext) -> Any:
-        g2 = None
+    def _resolve_g2(self, snapshot: MediumSnapshot) -> Any:
         if hasattr(snapshot, 'g2') and snapshot.g2 is not None:
-            g2 = snapshot.g2
-        elif self.g2 is not None:
-            g2 = self.g2
-        if g2 is not None:
-            g2 = ctx.array.asarray(g2)
-        return g2
+            return snapshot.g2
+        return self.g2
 
     def _resolve_g2_pol(self, snapshot: MediumSnapshot) -> float | None:
         if hasattr(snapshot, 'g2_pol') and snapshot.g2_pol is not None:
             return snapshot.g2_pol
         return self.g2_pol
 
-    def _resolve_r3(self, snapshot: MediumSnapshot, ctx: ComputeContext) -> Any:
-        r3 = None
+    def _resolve_r3(self, snapshot: MediumSnapshot) -> Any:
         if hasattr(snapshot, 'r3') and snapshot.r3 is not None:
-            r3 = snapshot.r3
-        elif self._r3_static is not None:
-            r3 = self._r3_static
-        if r3 is not None:
-            r3 = ctx.array.asarray(r3)
-        return r3
+            return snapshot.r3
+        return self._r3_static

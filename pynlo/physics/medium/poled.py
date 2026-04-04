@@ -38,6 +38,9 @@ class PoledMediumProfile(MediumProfile):
         Positions of domain inversion boundaries.
     default_pol : float
         Default polarity sign (+1 or -1) before first inversion.
+    ctx : ComputeContext or None
+        Compute context for array conversion. If provided, arrays
+        are converted to backend format on initialization.
 
     """
 
@@ -48,6 +51,19 @@ class PoledMediumProfile(MediumProfile):
     g2: Any | None = None
     z_invs: Any | None = None
     default_pol: float = 1.0
+    ctx: Any = None
+
+    def __post_init__(self):
+        if self.ctx is not None:
+            self.beta_comoving = self.ctx.array.asarray(self.beta_comoving)
+            if self.alpha_comoving is not None:
+                self.alpha_comoving = self.ctx.array.asarray(self.alpha_comoving)
+            if self.gamma is not None and hasattr(self.gamma, '__iter__'):
+                self.gamma = self.ctx.array.asarray(self.gamma)
+            if self.r3 is not None:
+                self.r3 = self.ctx.array.asarray(self.r3)
+            if self.g2 is not None:
+                self.g2 = self.ctx.array.asarray(self.g2)
 
     def evaluate(self, z: float) -> MediumSnapshot:
         """

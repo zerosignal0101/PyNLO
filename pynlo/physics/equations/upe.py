@@ -95,10 +95,11 @@ class UPEEquation(PropagationEquation):
             g2=g2,
             g2_pol=g2_pol,
             r3=r3,
-            alias=alias
+            alias=alias,
+            ctx=ctx,
         )
 
         from pynlo.physics.medium import ConstantMediumProfile
-        medium = ConstantMediumProfile(beta_comoving, alpha_comoving, gamma, r3, g2, g2_pol)
+        medium = ConstantMediumProfile(beta_comoving, alpha_comoving, gamma, r3, g2, g2_pol, ctx=ctx)
 
         return cls(grid, medium, linear, nonlinear)

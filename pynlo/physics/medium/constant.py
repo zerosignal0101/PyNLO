@@ -31,6 +31,9 @@ class ConstantMediumProfile(MediumProfile):
         2nd-order nonlinear parameter (chi2).
     g2_pol : float or None
         Polarity sign for chi2 (+1 or -1 for QPM).
+    ctx : ComputeContext or None
+        Compute context for array conversion. If provided, arrays
+        are converted to backend format on initialization.
 
     """
 
@@ -40,6 +43,19 @@ class ConstantMediumProfile(MediumProfile):
     r3: Any | None = None
     g2: Any | None = None
     g2_pol: float | None = None
+    ctx: Any = None
+
+    def __post_init__(self):
+        if self.ctx is not None:
+            self.beta_comoving = self.ctx.array.asarray(self.beta_comoving)
+            if self.alpha_comoving is not None:
+                self.alpha_comoving = self.ctx.array.asarray(self.alpha_comoving)
+            if self.gamma is not None and hasattr(self.gamma, '__iter__'):
+                self.gamma = self.ctx.array.asarray(self.gamma)
+            if self.r3 is not None:
+                self.r3 = self.ctx.array.asarray(self.r3)
+            if self.g2 is not None:
+                self.g2 = self.ctx.array.asarray(self.g2)
 
     def evaluate(self, z: float) -> MediumSnapshot:
         """

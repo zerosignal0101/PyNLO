@@ -163,6 +163,7 @@ medium = PoledMediumProfile(
     g2=g2,
     z_invs=z_invs,
     default_pol=1.0,
+    ctx=ctx,
 )
 
 # Create equation
