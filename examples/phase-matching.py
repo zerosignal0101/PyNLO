@@ -35,9 +35,9 @@ exactly on the grid. Since the input is a single frequency, only a few grid
 points are necessary for an accurate simulation.
 
 """
-n_points = 5
-v_min = 0      # 0 THz
-v_max = 400e12 # 400 THz
+n_points = 4
+v_min = 150e12  # 150 THz
+v_max = 450e12   # 450 THz
 
 v0 = 200e12     # 200 THz (fundamental), 2*v0 = 400 THz (second harmonic)
 p_avg = 100e-3  # 100 mW
