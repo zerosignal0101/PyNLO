@@ -187,8 +187,8 @@ class FieldState:
 
 def create_gaussian(
         n: int,
-        v_min: float,
-        v_max: float,
+        v_center: float,
+        bandwidth: float,
         v0: float,
         e_p: float,
         t_fwhm: float,
@@ -202,12 +202,12 @@ def create_gaussian(
     ----------
     n : int
         Number of grid points.
-    v_min : float
-        Minimum frequency [Hz].
-    v_max : float
-        Maximum frequency [Hz].
+    v_center : float
+        Center/reference frequency [Hz].
+    bandwidth : float
+        Total frequency bandwidth [Hz].
     v0 : float
-        Center frequency [Hz].
+        Comoving frame center frequency [Hz].
     e_p : float
         Pulse energy [J].
     t_fwhm : float
@@ -225,7 +225,7 @@ def create_gaussian(
     """
     assert t_fwhm > 0, "Pulse width must be greater than 0."
 
-    grid = Grid.create(n, v_center=(v_min + v_max) / 2, bandwidth=v_max - v_min, v_comoving=v0)
+    grid = Grid.create(n, v_center=v_center, bandwidth=bandwidth, v_comoving=v0)
 
     # Create pulse in time domain using super-Gaussian profile
     # Gaussian: P(t) = exp(-4*ln(2)*(t/t_fwhm)^2), so FWHM = t_fwhm
@@ -246,8 +246,8 @@ def create_gaussian(
 
 def create_sech(
         n: int,
-        v_min: float,
-        v_max: float,
+        v_center: float,
+        bandwidth: float,
         v0: float,
         e_p: float,
         t_fwhm: float,
@@ -260,12 +260,12 @@ def create_sech(
     ----------
     n : int
         Number of grid points.
-    v_min : float
-        Minimum frequency [Hz].
-    v_max : float
-        Maximum frequency [Hz].
+    v_center : float
+        Center/reference frequency [Hz].
+    bandwidth : float
+        Total frequency bandwidth [Hz].
     v0 : float
-        Center frequency [Hz].
+        Comoving frame center frequency [Hz].
     e_p : float
         Pulse energy [J].
     t_fwhm : float
@@ -281,7 +281,7 @@ def create_sech(
     """
     assert t_fwhm > 0, "Pulse width must be greater than 0."
 
-    grid = Grid.create(n, v_center=(v_min + v_max) / 2, bandwidth=v_max - v_min, v_comoving=v0)
+    grid = Grid.create(n, v_center=v_center, bandwidth=bandwidth, v_comoving=v0)
 
     # Hyperbolic secant parameter: sech^2(t/t0) has FWHM = 2*acosh(sqrt(2))*t0
     t0 = t_fwhm / (2 * np.arccosh(2 ** 0.5))
@@ -302,8 +302,8 @@ def create_sech(
 
 def create_parabolic(
         n: int,
-        v_min: float,
-        v_max: float,
+        v_center: float,
+        bandwidth: float,
         v0: float,
         e_p: float,
         t_fwhm: float,
@@ -316,12 +316,12 @@ def create_parabolic(
     ----------
     n : int
         Number of grid points.
-    v_min : float
-        Minimum frequency [Hz].
-    v_max : float
-        Maximum frequency [Hz].
+    v_center : float
+        Center/reference frequency [Hz].
+    bandwidth : float
+        Total frequency bandwidth [Hz].
     v0 : float
-        Center frequency [Hz].
+        Comoving frame center frequency [Hz].
     e_p : float
         Pulse energy [J].
     t_fwhm : float
@@ -337,7 +337,7 @@ def create_parabolic(
     """
     assert t_fwhm > 0, "Pulse width must be greater than 0."
 
-    grid = Grid.create(n, v_center=(v_min + v_max) / 2, bandwidth=v_max - v_min, v_comoving=v0)
+    grid = Grid.create(n, v_center=v_center, bandwidth=bandwidth, v_comoving=v0)
 
     # Parabolic profile: 1 - (2t/t_fwhm)^2 for |t| < t_fwhm/2
     p_t = 1 - 2 * (grid.t_grid / t_fwhm) ** 2
@@ -358,8 +358,8 @@ def create_parabolic(
 
 def create_lorentzian(
         n: int,
-        v_min: float,
-        v_max: float,
+        v_center: float,
+        bandwidth: float,
         v0: float,
         e_p: float,
         t_fwhm: float,
@@ -372,12 +372,12 @@ def create_lorentzian(
     ----------
     n : int
         Number of grid points.
-    v_min : float
-        Minimum frequency [Hz].
-    v_max : float
-        Maximum frequency [Hz].
+    v_center : float
+        Center/reference frequency [Hz].
+    bandwidth : float
+        Total frequency bandwidth [Hz].
     v0 : float
-        Center frequency [Hz].
+        Comoving frame center frequency [Hz].
     e_p : float
         Pulse energy [J].
     t_fwhm : float
@@ -393,7 +393,7 @@ def create_lorentzian(
     """
     assert t_fwhm > 0, "Pulse width must be greater than 0."
 
-    grid = Grid.create(n, v_center=(v_min + v_max) / 2, bandwidth=v_max - v_min, v_comoving=v0)
+    grid = Grid.create(n, v_center=v_center, bandwidth=bandwidth, v_comoving=v0)
 
     # Squared Lorentzian: (1/(1 + 4(2^0.5-1)(t/t_fwhm)^2))^-2
     p_t = 1 / (1 + 4 * (2 ** 0.5 - 1) * (grid.t_grid / t_fwhm) ** 2) ** 2
@@ -413,8 +413,8 @@ def create_lorentzian(
 
 def create_cw(
         n: int,
-        v_min: float,
-        v_max: float,
+        v_center: float,
+        bandwidth: float,
         v0: float,
         p_avg: float,
         ctx: ComputeContext
@@ -426,10 +426,10 @@ def create_cw(
     ----------
     n : int
         Number of grid points.
-    v_min : float
-        Minimum frequency [Hz].
-    v_max : float
-        Maximum frequency [Hz].
+    v_center : float
+        Center/reference frequency [Hz].
+    bandwidth : float
+        Total frequency bandwidth [Hz].
     v0 : float
         Target CW frequency [Hz].
     p_avg : float
@@ -443,7 +443,7 @@ def create_cw(
         A field state with the CW field.
 
     """
-    grid = Grid.create(n, v_center=(v_min + v_max) / 2, bandwidth=v_max - v_min, v_comoving=v0)
+    grid = Grid.create(n, v_center=v_center, bandwidth=bandwidth, v_comoving=v0)
 
     # CW is a constant amplitude in time domain
     p_t = np.ones_like(grid.t_grid)

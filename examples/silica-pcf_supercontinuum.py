@@ -33,6 +33,8 @@ warnings.filterwarnings("ignore", message="iCCP")
 n_points = 2**12
 v_min = c/1500e-9   # 200 THz
 v_max = c/500e-9    # 600 THz
+v_center = (v_min + v_max) / 2
+bandwidth = v_max - v_min
 
 v0 = c/835e-9       # 360 THz
 e_p = 285e-12       # 285 pJ
@@ -42,7 +44,7 @@ t_fwhm = 50e-15     # 50 fs
 ctx = get_numpy_context()
 
 # Create pulse using new factory function
-pulse = create_sech(n_points, v_min, v_max, v0, e_p, t_fwhm, ctx)
+pulse = create_sech(n_points, v_center, bandwidth, v0, e_p, t_fwhm, ctx)
 
 
 # %% Mode Properties

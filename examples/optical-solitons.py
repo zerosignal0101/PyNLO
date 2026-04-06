@@ -35,6 +35,8 @@ beta2 = -10 * 1e-12**2/1e3 # -10 ps**2 / km
 n_points = 2**11
 v_min = 100e12  # 100 THz
 v_max = 500e12  # 500 THz
+v_center = (v_min + v_max) / 2
+bandwidth = v_max - v_min
 v0 = 300e12     # 300 THz
 
 e_p = N**2 / (gamma/np.abs(beta2) * T0/2)
@@ -43,7 +45,7 @@ t_fwhm = np.arccosh(2**0.5) * 2*T0
 # Get context (use numpy for this example)
 ctx = get_numpy_context()
 
-pulse = create_sech(n_points, v_min, v_max, v0, e_p, t_fwhm, ctx)
+pulse = create_sech(n_points, v_center, bandwidth, v0, e_p, t_fwhm, ctx)
 
 
 #---- Length Scales
@@ -183,7 +185,7 @@ beta_n[2] = beta2
 beta_n[3] = 0.1 * 1e-12**3/1e3 # 0.1 ps**3/km
 
 # Reset pulse
-pulse = create_sech(n_points, v_min, v_max, v0, e_p, t_fwhm, ctx)
+pulse = create_sech(n_points, v_center, bandwidth, v0, e_p, t_fwhm, ctx)
 
 equation = setup_nlse(pulse, beta_n, gamma_val, ctx=ctx)
 result = simulate(equation, pulse, z_grid, ctx=ctx)
@@ -239,7 +241,7 @@ beta_n = 3*[0]
 beta_n[2] = beta2
 
 # Reset pulse
-pulse = create_sech(n_points, v_min, v_max, v0, e_p, t_fwhm, ctx)
+pulse = create_sech(n_points, v_center, bandwidth, v0, e_p, t_fwhm, ctx)
 
 # Raman effect
 r_weights = [0.245*(1-0.21), 12.2e-15, 32e-15] # resonant contribution

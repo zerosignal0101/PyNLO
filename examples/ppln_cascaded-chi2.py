@@ -46,6 +46,8 @@ UPE equation is set to 2 to support two alias-free Nyquist zones.
 n_points = 2**13
 v_min = c/3500e-9   # c / 3500 nm
 v_max = c/450e-9    # c / 450 nm
+v_center = (v_min + v_max) / 2
+bandwidth = v_max - v_min
 
 v0 = c/1580e-9      # c / 1580 nm
 e_p = 1e-9          # 1 nJ
@@ -55,7 +57,7 @@ t_fwhm = 50e-15     # 50 fs
 ctx = get_cupy_context()
 
 # Create pulse using new factory function
-pulse = create_gaussian(n_points, v_min, v_max, v0, e_p, t_fwhm, ctx)
+pulse = create_gaussian(n_points, v_center, bandwidth, v0, e_p, t_fwhm, ctx)
 
 
 # %% Mode Properties

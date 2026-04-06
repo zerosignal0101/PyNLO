@@ -36,8 +36,8 @@ points are necessary for an accurate simulation.
 
 """
 n_points = 4
-v_min = 150e12  # 150 THz
-v_max = 450e12   # 450 THz
+v_center = 300e12   # 300 THz (center of 150-450 THz)
+bandwidth = 300e12  # 300 THz (150 to 450 THz)
 
 v0 = 200e12     # 200 THz (fundamental), 2*v0 = 400 THz (second harmonic)
 p_avg = 100e-3  # 100 mW
@@ -46,7 +46,7 @@ p_avg = 100e-3  # 100 mW
 ctx = get_numpy_context()
 
 # Create CW field state for grid parameters
-cw = create_cw(n_points, v_min, v_max, v0, p_avg, ctx)
+cw = create_cw(n_points, v_center, bandwidth, v0, p_avg, ctx)
 grid = cw.grid
 
 # Index of the fundamental
