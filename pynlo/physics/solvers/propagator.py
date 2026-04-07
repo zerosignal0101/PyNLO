@@ -63,7 +63,7 @@ class Propagator:
         min_dz: float = 1e-15,
         max_dz: float = 1e9,
     ) -> SimulationResult:
-        
+
         if ctx is None:
             from pynlo.backends import get_numpy_context
             ctx = get_numpy_context()
@@ -73,6 +73,16 @@ class Propagator:
             raise ValueError("z_grid must have at least 2 points")
         if not np.all(np.diff(z_grid) > 0):
             raise ValueError("z_grid must be monotonically increasing")
+
+        # Check if medium has domain inversion boundaries (for poling/QPM)
+        # and insert them into z_grid to ensure proper propagation
+        if hasattr(equation.medium, 'z_invs') and equation.medium.z_invs is not None:
+            z_invs = np.asarray(equation.medium.z_invs)
+            # Only include inversions within the propagation range
+            z_invs_in_range = z_invs[(z_invs > z_grid[0]) & (z_invs < z_grid[-1])]
+            if z_invs_in_range.size > 0:
+                z_grid = np.unique(np.concatenate([z_grid, z_invs_in_range]))
+                z_grid = np.sort(z_grid)  # Ensure sorted after concat
 
         z_start = z_grid[0]
         z_end = z_grid[-1]

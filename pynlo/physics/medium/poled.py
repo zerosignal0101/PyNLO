@@ -81,9 +81,14 @@ class PoledMediumProfile(MediumProfile):
 
         """
         # Determine polarity based on number of inversions passed
+        # NOTE: The poling convention here is:
+        #   - Even number of inversions (n_inversions % 2 == 0) → g2_pol = -1 (negative)
+        #   - Odd number of inversions (n_inversions % 2 == 1) → g2_pol = +1 (positive)
+        # This matches CDFredrick's bisect_right convention where bisect_right returns 0
+        # (meaning "inversion not passed yet") for z less than the first inversion boundary.
         if self.z_invs is not None:
             n_inversions = np.sum(z > self.z_invs)
-            g2_pol = self.default_pol if n_inversions % 2 == 0 else -self.default_pol
+            g2_pol = -self.default_pol if n_inversions % 2 == 0 else self.default_pol
         else:
             g2_pol = self.default_pol
 

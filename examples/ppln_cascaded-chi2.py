@@ -43,11 +43,13 @@ are going to be simulating 2nd-order effects, the `alias` parameter of the
 UPE equation is set to 2 to support two alias-free Nyquist zones.
 
 """
-n_points = 2**13
+n_points = 2**14
 v_min = c/3500e-9   # c / 3500 nm
 v_max = c/450e-9    # c / 450 nm
-v_center = (v_min + v_max) / 2
 bandwidth = v_max - v_min
+# Align v_center with CDFredrick grid: round to nearest grid point
+dv = bandwidth / (n_points - 1)
+v_center = round(0.5 * (v_min + v_max) / dv) * dv
 
 v0 = c/1580e-9      # c / 1580 nm
 e_p = 1e-9          # 1 nJ

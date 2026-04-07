@@ -111,6 +111,16 @@ class RK4IPStepper:
         snapshot_start = self.equation.medium.evaluate(z)
 
         # Use cached k5 if available (continuous step)
+        # BUT: check if g2_pol changed due to domain crossing
+        if cache is not None and cache.k5 is not None:
+            # Check if g2_pol changed between previous z_end and current z
+            if cache.snapshot_end is not None and hasattr(cache.snapshot_end, 'g2_pol'):
+                if cache.snapshot_end.g2_pol != snapshot_start.g2_pol:
+                    # Domain inversion crossed between steps - invalidate cache
+                    cache = None
+            else:
+                cache = None
+
         if cache is not None and cache.k5 is not None:
             k5 = cache.k5  # N(a_v) from previous step, in lab frame
         else:
