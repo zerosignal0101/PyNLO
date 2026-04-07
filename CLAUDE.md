@@ -112,6 +112,74 @@ result = Propagator(enable_progress=True).run(
 3. **Z-Dependent Parameters**: Medium properties can be arrays (constant) or callable functions of z
 4. **Adaptive Step-Size**: The `AdaptiveController` adjusts step size based on computed error estimate
 
+## Grid and FFT Ordering
+
+### Frequency Grid Mapping
+
+There are **two different frequency orderings** that must not be confused:
+
+| Ordering | Description | Example (n=4, dv=100 THz, v_center=250 THz) |
+|:---------|:------------|:---------------------------------------------|
+| `v_grid` (monotonic) | User-facing, monotonically increasing | `[150, 200, 250, 300]` THz at indices `[0,1,2,3]` |
+| FFT frequency bins | Internal FFT ordering | `[0, 100, -200, -100]` THz at indices `[0,1,2,3]` |
+
+**Critical**: FFT index ≠ v_grid index. For the example above:
+
+- `v_grid[2]` = 250 THz
+- FFT bin[2] = -200 THz
+
+### FFT Shift Operations
+
+```python
+# Monotonic to FFT order (used before FFT)
+a_v_fft = np.fft.ifftshift(a_v_monotonic)   # [a,b,c,d] → [c,d,a,b]
+
+# FFT to Monotonic order (used after IFFT)
+a_v_mono = np.fft.fftshift(a_v_fft)           # [c,d,a,b] → [a,b,c,d]
+```
+
+### FieldState Internal Representation
+
+- `FieldState.a_v`: Stored in **FFT order** internally (after `ifftshift`)
+- `FieldState.a_v_monotonic`: Property that returns data in **monotonic order** (after `fftshift`)
+
+When accessing spectral data directly, use `a_v_monotonic` for human-readable frequencies.
+
+### Absolute vs Relative Frequency Indices
+
+| Property | Description |
+|:---------|:------------|
+| `grid.v_grid[i]` | Absolute frequency at index i (monotonic order) |
+| `grid.v_comoving_grid` | Comoving reference frequency (snapped to nearest v_grid point) |
+| `grid.v_comoving_idx` | Index of comoving frequency in v_grid |
+| `grid.v_comoving_exact` | Original comoving frequency before grid snapping |
+| `grid.dv` | Frequency step between adjacent grid points |
+| `grid.v_ref` | Center/reference frequency of the grid |
+
+### Grid Creation Formula
+
+```python
+# Grid.create uses this formula:
+dv = bandwidth / (n - 1)
+v_grid = v_center + dv * (np.arange(n) - n // 2)
+t_grid = dt * (np.arange(n) - n // 2)
+dt = 1.0 / (n * dv)
+```
+
+### Common Pitfalls
+
+1. **Mismatched indexing**: FFT bin i does NOT correspond to v_grid[i]. Always use `grid.v_grid` to find the actual frequency at index i.
+
+2. **Even n asymmetry**: For even n (e.g., n=4), the grid is asymmetric around v_center:
+   - Indices left of center: `n // 2` points
+   - Indices right of center: `n // 2 - 1` points
+
+   Use odd n if symmetric frequency coverage is required.
+
+3. **Phase calculations**: When computing phase as `phi = 2π * (v - v_ref) * t`, ensure v and t use matching indices. Phase should be calculated from `v_grid` (monotonic) paired with `t_grid` (monotonic).
+
+4. **Creating CW fields**: The frequency v0 is NOT necessarily at index `n//2`. It is placed at the nearest grid point, and `v_comoving_idx` records this location.
+
 ## Branch Strategy
 
 - `main`: Stable branch
