@@ -180,7 +180,8 @@ hr_t[t_raman < 0] = 0
 # Raman response in frequency domain (FFT order for rfft)
 # We need r3 for the Manakov equation
 # The raman function returns r3 in rfft format (n//2+1 points)
-rv_grid, raman = ut.chi3.raman(grid.n, grid.dt, [fr * 0.245, tau1, tau2], [(1 - fr) * 0.245, 96e-15])
+r_w = [0.18, 12.2e-15, 32e-15]
+rv_grid, raman = ut.chi3.raman(grid.n, grid.dt, r_weights=r_w)
 
 print(f"Raman response length: {len(raman)} points")
 print(f"fr used: {fr}")
@@ -450,10 +451,23 @@ freq_axis = grid.v_grid - f0  # Frequency offset from center
 
 # Compute PSD evolution
 # a_v is already in monotonic (fftshifted) order: DC at index N//2
-# The PSD = |a_v|^2 is in units of J*s (equivalent to W/Hz after dividing by dt)
-# Energy check: sum(|a_v|^2) * dv = E_time (confirmed with ratio ~1.0)
-psd_x = np.abs(a_v[:, 0, :])**2
-psd_y = np.abs(a_v[:, 1, :])**2
+#
+# FFT convention: a_v = FFT{a_t} * dt, where a_t has units sqrt(W) (field amplitude)
+# Therefore |a_v|^2 has units W*s^2 per frequency bin
+#
+# Energy check: sum(|a_v|^2) * dv = E_time [J]
+#   - |a_v|^2 units: W*s^2
+#   - dv units: Hz = 1/s
+#   - Product units: W*s = J (energy)  ✓
+#
+# For power spectral density in W/Hz:
+#   psd_w_hz = |a_v|^2 / T  [W/Hz]
+#
+# where T = N*dt is the time window (in seconds).
+#
+# Equivalently: psd_w_hz = |a_v|^2 * dv  (since dv = 1/T)
+psd_x = np.abs(a_v[:, 0, :])**2 / (grid.n * grid.dt)
+psd_y = np.abs(a_v[:, 1, :])**2 / (grid.n * grid.dt)
 psd_total = psd_x + psd_y
 
 # Apply loss compensation (gain compensation) for signal region

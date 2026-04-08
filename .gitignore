@@ -166,3 +166,5 @@ cython_debug/
 .claude/
 *.npz
 *.ipynb
+*.png
+*.json

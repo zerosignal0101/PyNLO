@@ -180,6 +180,89 @@ dt = 1.0 / (n * dv)
 
 4. **Creating CW fields**: The frequency v0 is NOT necessarily at index `n//2`. It is placed at the nearest grid point, and `v_comoving_idx` records this location.
 
+## FFT Normalization and Units
+
+### FFT Convention
+
+The codebase uses a specific FFT normalization convention defined in `pynlo/backends/base.py`:
+
+```python
+"""
+All transforms use the convention that the forward scale factor (fwd_scale/norm_scale)
+is applied such that Parseval's theorem is preserved:
+
+    sum(|x|^2 * dt) == sum(|X|^2 * dv)
+
+where dt = 1/(n*dv).
+"""
+```
+
+The actual FFT implementation (`pynlo/physics/field.py:242`):
+
+```python
+a_v = np.fft.fftshift(np.fft.fft(np.fft.ifftshift(a_t))) * grid.dt
+```
+
+**Key**: `A_v = FFT(a_t) × dt` (each frequency bin scaled by dt)
+
+### Unit Evolution
+
+| Quantity | Expression | Units |
+|:---------|:-----------|:------|
+| `a_t` | Field amplitude | √W |
+| `\|a_t\|²` | Power | W |
+| `\|a_t\|² · dt` | Energy | W·s = J |
+| `A_v` | FFT of field | √W·s |
+| `\|A_v\|²` | Energy density | W·s² |
+| `\|A_v\|² · dv` | Energy | W·s²·Hz = W·s = J ✓ |
+
+### Parseval's Theorem (Code Version)
+
+```text
+Σ|a_t|² · dt = Σ|A_v|² · dv = E  [J]
+```
+
+Verified: Energy calculated in time domain equals energy in frequency domain.
+
+### Power Spectral Density (PSD)
+
+**Definition**: `PSD = dP/df` [W/Hz]
+
+**In DFT terms**: `PSD[k] · dv = P[k]` (power in bin k)
+
+**Formula**: `PSD = |A_v|² / T` where `T = N·dt` is the time window
+
+**Verification**:
+
+```python
+psd = |a_v|² / (grid.n * grid.dt)  # W/Hz
+sum(psd) * dv = P_avg  [W] ✓
+```
+
+### Unit Flow Diagram
+
+```text
+┌─────────────────────────────────────────────────────────┐
+│ Time Domain: a_t                                         │
+│   |a_t|² = W (power)                                    │
+│   |a_t|² · dt = J (energy)                              │
+└─────────────────────┬───────────────────────────────────┘
+                      │ FFT × dt
+                      ▼
+┌─────────────────────────────────────────────────────────┐
+│ Frequency Domain: A_v = FFT(a_t) × dt                   │
+│   |A_v|² = W·s² (energy density)                        │
+│   |A_v|² · dv = J (energy) ✓                           │
+└─────────────────────┬───────────────────────────────────┘
+                      │ / T
+                      ▼
+┌─────────────────────────────────────────────────────────┐
+│ Power Spectral Density: PSD = |A_v|² / T               │
+│   Units: W/Hz                                           │
+│   sum(PSD) · dv = W (average power) ✓                 │
+└─────────────────────────────────────────────────────────┘
+```
+
 ## Branch Strategy
 
 - `main`: Stable branch
