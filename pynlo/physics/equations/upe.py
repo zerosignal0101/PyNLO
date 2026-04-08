@@ -76,8 +76,10 @@ class UPEEquation(PropagationEquation):
         if r3 is not None:
             r3 = ctx.array.asarray(r3)
 
+        # Wave equation is dA/dz = (-alpha/2 + i*beta) * A = i*(beta - i*alpha/2)*A
+        # kappa should be beta - i*alpha/2 for correct loss behavior
         if alpha_comoving is not None:
-            kappa_comoving = beta_comoving + 1j * alpha_comoving / 2
+            kappa_comoving = beta_comoving - 1j * alpha_comoving / 2
         else:
             kappa_comoving = beta_comoving
 
