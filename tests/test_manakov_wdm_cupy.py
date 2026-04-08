@@ -328,7 +328,7 @@ print(f"PMD scattering length: {L_scatter} m")
 print(f"Expected scattering events: ~{int(L/L_scatter)}")
 
 # Adaptive parameters
-tol = 1e-3
+tol = 1e-8  # Small tolerance for best accuracy, about 3k steps
 dz_init = 10.0
 dz_min = 10.0
 dz_max = 1000.0
