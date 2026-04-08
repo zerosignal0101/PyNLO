@@ -516,9 +516,9 @@ np.savez_compressed(
     # Include full grid info
     v_grid_hz=grid.v_grid,
     t_grid_s=grid.t_grid,
-    # Full a_v and a_t for detailed analysis
-    a_v_complex=a_v.astype(np.complex64),
-    a_t_complex=a_t.astype(np.complex64),
+    # # Full a_v and a_t for detailed analysis
+    # a_v_complex=a_v.astype(np.complex64),
+    # a_t_complex=a_t.astype(np.complex64),
 )
 
 file_size_mb = psd_signal.nbytes / 1024**2
