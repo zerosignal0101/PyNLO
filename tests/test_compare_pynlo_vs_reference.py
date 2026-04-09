@@ -23,6 +23,8 @@ def load_pynlo_data(npz_path='manakov_wdm_evolution.npz'):
         'ch_freq': data['ch_freq_hz'],
         'center': data['center_freq_hz'],
         'ch_spacing': data['ch_spacing_hz'],
+        'ch_width': data['ch_width_hz'],
+        'dv': float(np.diff(data['f_hz'][:2])[0]),
     }
 
 
@@ -35,6 +37,9 @@ def load_reference_data(npz_path='D:/C-Codes/Optical-Networks/isrs-gn-2023/ssfm_
         'psd': data['psd_w_hz'],
         'ch_freq': data['ch_freq_hz'],
         'center': data['center_freq_hz'],
+        'ch_spacing': data['ch_spacing_hz'],
+        'ch_width': data['ch_width_hz'],
+        'dv': float(np.diff(data['f_hz'][:2])[0]),
     }
 
 
@@ -46,6 +51,27 @@ def compute_channel_indices(data):
         idx = np.argmin(np.abs(data['f'] - cf_rel))
         ch_idx.append(idx)
     return np.array(ch_idx), ch_freq_rel
+
+
+def integrate_channel_power(psd, ch_idx, dv, ch_width):
+    """
+    Integrate PSD over channel bandwidth to get channel power.
+
+    PSD units: W/Hz
+    Channel power: PSD * dv * n_bins ≈ PSD * ch_bandwidth (W)
+    """
+    # Half width for integration (use half of channel spacing as safe margin)
+    half_bw = ch_width / 2
+
+    channel_power = np.zeros(len(ch_idx))
+    for i, idx in enumerate(ch_idx):
+        # Sum PSD values within the channel bandwidth
+        freq_offset = np.abs(np.arange(len(psd)) - idx)
+        mask = freq_offset < (half_bw / dv)
+        if np.any(mask):
+            channel_power[i] = np.sum(psd[mask]) * dv
+
+    return channel_power
 
 
 def compute_tilt(freq_rel, power_dbm):
@@ -69,17 +95,20 @@ def compare_results():
     idx_pynlo, freq_pynlo = compute_channel_indices(pynlo)
     idx_ref, freq_ref = compute_channel_indices(ref)
 
-    # Get channel powers at input and output
-    power_pynlo_in = pynlo['psd'][0, idx_pynlo]
-    power_pynlo_out = pynlo['psd'][-1, idx_pynlo]
-    power_ref_in = ref['psd'][0, idx_ref]
-    power_ref_out = ref['psd'][-1, idx_ref]
+    # Integrate PSD over channel bandwidth to get channel power (W)
+    power_pynlo_in = integrate_channel_power(pynlo['psd'][0], idx_pynlo, pynlo['dv'], pynlo['ch_width'])
+    power_pynlo_out = integrate_channel_power(pynlo['psd'][-1], idx_pynlo, pynlo['dv'], pynlo['ch_width'])
+    power_ref_in = integrate_channel_power(ref['psd'][0], idx_ref, ref['dv'], ref['ch_width'])
+    power_ref_out = integrate_channel_power(ref['psd'][-1], idx_ref, ref['dv'], ref['ch_width'])
 
     # Convert to dBm
     power_pynlo_in_dbm = 10 * np.log10(power_pynlo_in * 1000 + 1e-20)
     power_pynlo_out_dbm = 10 * np.log10(power_pynlo_out * 1000 + 1e-20)
     power_ref_in_dbm = 10 * np.log10(power_ref_in * 1000 + 1e-20)
     power_ref_out_dbm = 10 * np.log10(power_ref_out * 1000 + 1e-20)
+
+    print(f"PyNLO channel power range (output): {power_pynlo_out_dbm.min():.2f} to {power_pynlo_out_dbm.max():.2f} dBm")
+    print(f"Reference channel power range (output): {power_ref_out_dbm.min():.2f} to {power_ref_out_dbm.max():.2f} dBm")
 
     # Compute tilts
     tilt_pynlo_in, _ = compute_tilt(freq_pynlo, power_pynlo_in_dbm)
@@ -99,10 +128,12 @@ def compare_results():
     tilts_ref_z = []
     tilts_pynlo_z = []
     for i in range(len(ref['z'])):
-        c_ref = P.polyfit(freq_ref / 1e12, 10 * np.log10(ref['psd'][i, idx_ref] * 1000 + 1e-20), 1)
+        power_z = integrate_channel_power(ref['psd'][i], idx_ref, ref['dv'], ref['ch_width'])
+        c_ref = P.polyfit(freq_ref / 1e12, 10 * np.log10(power_z * 1000 + 1e-20), 1)
         tilts_ref_z.append(c_ref[1])
     for i in range(len(pynlo['z'])):
-        c_pynlo = P.polyfit(freq_pynlo / 1e12, 10 * np.log10(pynlo['psd'][i, idx_pynlo] * 1000 + 1e-20), 1)
+        power_z = integrate_channel_power(pynlo['psd'][i], idx_pynlo, pynlo['dv'], pynlo['ch_width'])
+        c_pynlo = P.polyfit(freq_pynlo / 1e12, 10 * np.log10(power_z * 1000 + 1e-20), 1)
         tilts_pynlo_z.append(c_pynlo[1])
     tilts_ref_z = np.array(tilts_ref_z)
     tilts_pynlo_z = np.array(tilts_pynlo_z)
@@ -158,8 +189,8 @@ def compare_results():
     ax4.grid(True, alpha=0.3)
 
     plt.tight_layout()
-    plt.savefig('tests/power_comparison.png', dpi=150)
-    print("Saved: tests/power_comparison.png")
+    plt.savefig('power_comparison.png', dpi=150)
+    print("Saved: power_comparison.png")
 
     # Additional analysis plot
     fig2, axes2 = plt.subplots(2, 2, figsize=(14, 10))
@@ -227,8 +258,8 @@ def compare_results():
     ax4.grid(True, alpha=0.3)
 
     plt.tight_layout()
-    plt.savefig('tests/power_analysis.png', dpi=150)
-    print("Saved: tests/power_analysis.png")
+    plt.savefig('power_analysis.png', dpi=150)
+    print("Saved: power_analysis.png")
 
     # Print summary statistics
     print("\n" + "=" * 60)
