@@ -5,15 +5,15 @@ susceptibility.
 
 """
 
-__all__ = ["gamma_to_g3", "g3_to_gamma", "g3_split", "g3_spm", "raman"]
+__all__ = ["gamma_to_g3", "g3_to_gamma", "g3_split", "g3_spm", "raman", "raman_from_dat"]
 
 
 # %% Imports
 
 import numpy as np
 from scipy.constants import pi, c, epsilon_0 as e0
-
-from scipy.fft import rfft
+from scipy.interpolate import interp1d
+from scipy.fft import rfft, irfft
 
 
 #%% Converters
@@ -283,6 +283,82 @@ def raman(n, dt, r_weights, b_weights=None, analytic=True):
     nonlinear_v = rfft(nonlinear_t) * dt  # scale for proper units
     return rv_grid, nonlinear_v
 
+
+def raman_from_dat(n, dt, filepath, raman_frac=0.18, analytic=True):
+    """
+    Reads Raman gain data and converts it into a PyNLO-compatible nonlinear response function.
+    
+    Parameters
+    ----------
+    n : int
+        Number of grid points in the time domain.
+    dt : float
+        Time step in the time domain (s).
+    filepath : str
+        Path to the Raman gain data file.
+    raman_frac : float, optional
+        Fraction of the total nonlinear response contributed by the Raman response
+        (typically ~0.18 for silica fibers).
+    analytic : bool, optional
+        Flag: True if using the analytic envelope model (NLSE);
+        False for the real-field model (UPE).
+        
+    Returns
+    -------
+    rv_grid : ndarray of float
+        Frequency grid associated with the nonlinear response function.
+    nonlinear_v : ndarray of complex
+        Total nonlinear response function in the frequency domain
+        (includes instantaneous Kerr response and delayed Raman response).
+    """
+    # ---- 1. Read Raman Gain Data
+    # Ignore comment lines starting with '#' or '//'
+    data = np.loadtxt(filepath, comments=['#', '//'])
+    f_data = data[:, 0]     # Frequency shift (Hz)
+    gain_data = data[:, 1]  # Raman gain (proportional to the imaginary part of the response function)
+    
+    # ---- 2. Create Frequency Grid Matching PyNLO
+    t_grid = np.arange(n) * dt
+    dv = 1 / (n * dt)
+    rv_grid = np.arange(n // 2 + 1) * dv
+    
+    # ---- 3. Interpolate onto PyNLO Frequency Grid
+    # For frequencies beyond the data range, fill gain with 0
+    interp_func = interp1d(f_data, gain_data, kind='linear', bounds_error=False, fill_value=0.0)
+    gain_interp = interp_func(rv_grid)
+    
+    # ---- 4. Reconstruct Odd-Symmetric Time-Domain Response Function
+    # Following numpy's irfft convention (exp(iwt)), multiply by -1j to obtain a positive time response
+    H_odd = -1j * gain_interp
+    h_odd = irfft(H_odd, n=n)
+    
+    # ---- 5. Apply Causality to Reconstruct Full Time-Domain Raman Response
+    raman_t = np.zeros(n)
+    # Keep only t > 0 part, and multiply by 2 (since odd function represents only half)
+    # Indices after n//2 correspond to t < 0
+    raman_t[1:n//2] = 2 * h_odd[1:n//2]
+    # raman_t[0] remains 0, consistent with the physical start of the Raman response
+    
+    # ---- 6. Normalization
+    # Normalization condition: Integral of Raman response equals 1, then apply fractional weight
+    area = np.sum(raman_t) * dt
+    if area != 0:
+        raman_t /= area
+        
+    raman_t *= raman_frac
+    if not analytic:
+        raman_t *= 3 / 2  # Additional normalization for Carrier-Resolved simulations
+        
+    # ---- 7. Instantaneous Response
+    delta_t = np.zeros_like(t_grid)
+    delta_t[0] = 1 / dt
+    delta_t *= (1 - raman_frac)  # Remove the fraction already assigned to Raman
+    
+    # ---- 8. Combine to Compute Total Nonlinear Response
+    nonlinear_t = raman_t + delta_t
+    nonlinear_v = rfft(nonlinear_t) * dt  # Scale to correct units
+    
+    return rv_grid, nonlinear_v
 
 
 # %% Solitons

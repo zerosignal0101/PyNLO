@@ -180,8 +180,12 @@ hr_t[t_raman < 0] = 0
 # Raman response in frequency domain (FFT order for rfft)
 # We need r3 for the Manakov equation
 # The raman function returns r3 in rfft format (n//2+1 points)
-r_w = [0.18, 12.2e-15, 32e-15]
-rv_grid, raman = ut.chi3.raman(grid.n, grid.dt, r_weights=r_w)
+rv_grid, raman = ut.chi3.raman_from_dat(
+    grid.n, grid.dt,
+    filepath="pynlo/utility/RamanGain.dat",
+    raman_frac=0.18,
+    analytic=True,
+)
 
 print(f"Raman response length: {len(raman)} points")
 print(f"fr used: {fr}")
