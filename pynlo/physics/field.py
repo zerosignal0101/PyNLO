@@ -41,8 +41,8 @@ class FieldState:
     grid : Grid
         The frequency/time grid.
     a_v : ndarray of complex
-        The root-power spectrum. Can be in either monotonic or FFT order.
-        Internally stored in FFT order.
+        The root-power spectrum in monotonic (user) order.
+        Converted to FFT order for internal storage.
     n_comp : int, optional
         Number of components (1 for scalar, 2 for dual-polarization).
         Default is 1.

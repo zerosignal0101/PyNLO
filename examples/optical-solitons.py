@@ -131,6 +131,7 @@ result = simulate(equation, pulse, z_grid, ctx=ctx)
 # Extract results
 z = result.z
 a_v = result.a_v
+a_v = a_v[:, 0, :]  # squeeze: (n_records, 1, n) -> (n_records, n)
 v_grid = pulse.grid.v_grid
 t_grid = pulse.grid.t_grid
 
@@ -192,6 +193,7 @@ result = simulate(equation, pulse, z_grid, ctx=ctx)
 
 z = result.z
 a_v = result.a_v
+a_v = a_v[:, 0, :]  # squeeze: (n_records, 1, n) -> (n_records, n)
 
 fig = plt.figure("Dispersive Wave Generation", clear=True)
 ax0 = plt.subplot2grid((3,2), (0, 0), rowspan=1)
@@ -253,6 +255,7 @@ result = simulate(equation, pulse, z_grid, ctx=ctx)
 
 z = result.z
 a_v = result.a_v
+a_v = a_v[:, 0, :]  # squeeze: (n_records, 1, n) -> (n_records, n)
 
 fig = plt.figure("Raman-Induced Frequency Shift", clear=True)
 ax0 = plt.subplot2grid((3,2), (0, 0), rowspan=1)

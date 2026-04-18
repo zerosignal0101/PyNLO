@@ -163,7 +163,7 @@ def run_ppln_cascaded_chi2_comparison():
 
     print(f"Simulation complete!")
     print(f"  z points: {len(result_pynlo.z)}")
-    print(f"  Final energy: {np.sum(np.abs(result_pynlo.a_v[-1])**2) * grid.dv:.6e} J")
+    print(f"  Final energy: {np.sum(np.abs(result_pynlo.a_v[-1, 0])**2) * grid.dv:.6e} J")
 
     # ====================================================================
     # COMPARISON
@@ -177,7 +177,7 @@ def run_ppln_cascaded_chi2_comparison():
 
     # Final spectra
     spec_cdf = np.abs(result_cdf.a_v[-1])**2
-    spec_pynlo = np.abs(np.asarray(result_pynlo.a_v[-1]))**2
+    spec_pynlo = np.abs(np.asarray(result_pynlo.a_v[-1, 0]))**2
 
     # Power in dB
     p_cdf_dB = 10*np.log10(np.clip(spec_cdf/spec_cdf.max(), 1e-20, None))
@@ -216,7 +216,7 @@ def run_ppln_cascaded_chi2_comparison():
 
     # Time domain comparison
     t_cdf = np.fft.fftshift(np.fft.ifft(np.fft.ifftshift(result_cdf.a_v[-1]))) * pulse_cdf.dt
-    t_pynlo = np.fft.fftshift(np.fft.ifft(np.fft.ifftshift(np.asarray(result_pynlo.a_v[-1])))) * grid.dt
+    t_pynlo = np.fft.fftshift(np.fft.ifft(np.fft.ifftshift(np.asarray(result_pynlo.a_v[-1, 0])))) * grid.dt
 
     p_t_cdf = np.abs(t_cdf)**2
     p_t_pynlo = np.abs(t_pynlo)**2
@@ -230,7 +230,7 @@ def run_ppln_cascaded_chi2_comparison():
     print("\nL2 Error Analysis:")
     # Complex amplitude difference
     a_cdf = result_cdf.a_v[-1]
-    a_pynlo = np.asarray(result_pynlo.a_v[-1])
+    a_pynlo = np.asarray(result_pynlo.a_v[-1, 0])
 
     # Direct complex difference
     complex_diff = np.abs(a_cdf - a_pynlo)

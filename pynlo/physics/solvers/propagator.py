@@ -4,7 +4,7 @@ Main propagator for running propagation simulations.
 """
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Callable, Sequence
 import numpy as np
 
 if TYPE_CHECKING:
@@ -53,7 +53,7 @@ class Propagator:
     def run(
         self,
         initial_state: FieldState,
-        z_grid: Any,
+        z_grid: np.ndarray | Sequence[float],
         equation: "PropagationEquation",
         stepper: RK4IPStepper,
         controller: AdaptiveController,
@@ -170,9 +170,20 @@ class Propagator:
             return recorder.finalize()
         else:
             from pynlo.results import SimulationResult
+
+            # Get initial and final states in monotonic order
+            a_v_initial = initial_state.a_v_monotonic
+            a_v_final = state.a_v_monotonic
+            a_t_initial = initial_state.to_time(ctx)
+            a_t_final = state.to_time(ctx)
+
+            # Stack along first axis: (2, n_comp, n)
+            a_v = np.stack([a_v_initial, a_v_final], axis=0)
+            a_t = np.stack([a_t_initial, a_t_final], axis=0)
+
             return SimulationResult(
                 z=np.array([z_start, z]),
-                a_v=None,
-                a_t=None,
+                a_v=a_v,
+                a_t=a_t,
                 metadata={"equation": str(equation)},
             )

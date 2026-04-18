@@ -225,10 +225,11 @@ R. DeSalvo, D. J. Hagan, M. Sheik-Bahae, G. Stegeman, E. W. Van Stryland, and
 
 """
 z = result.z
-a_v = result.a_v  # shape: (n_records, n)
+a_v = result.a_v  # shape: (n_records, 1, n)
+a_v = a_v[:, 0, :]  # squeeze to (n_records, n)
 
 # Compute time domain
-a_t = np.zeros_like(a_v)
+a_t = np.zeros((len(z), a_v.shape[1]), dtype=np.complex128)
 for i in range(len(z)):
     a_t_i = ctx.fft.fftshift(ctx.fft.ifft(ctx.fft.ifftshift(a_v[i]), norm_scale=grid.dt))
     if hasattr(a_t_i, 'get'):

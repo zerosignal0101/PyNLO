@@ -96,10 +96,7 @@ class SpectralRecorder:
         # Pre-allocate if possible (for CPU)
         if self.device == "cpu" and self.copy_to_host:
             import numpy as np
-            if self._n_comp == 1:
-                shape = (n_records, self._grid.n)
-            else:
-                shape = (n_records, self._n_comp, self._grid.n)
+            shape = (n_records, self._n_comp, self._grid.n)
             self._z = np.zeros(n_records)
             self._a_v = np.zeros(shape, dtype=np.complex128)
             self._idx = 0
@@ -200,10 +197,7 @@ class FullRecorder:
         # Pre-allocate if possible (for CPU)
         if self.device == "cpu" and self.copy_to_host:
             import numpy as np
-            if self._n_comp == 1:
-                shape = (n_records, self._grid.n)
-            else:
-                shape = (n_records, self._n_comp, self._grid.n)
+            shape = (n_records, self._n_comp, self._grid.n)
             self._z = np.zeros(n_records)
             self._a_v = np.zeros(shape, dtype=np.complex128)
             self._a_t = np.zeros(shape, dtype=np.complex128)

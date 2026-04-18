@@ -158,10 +158,10 @@ def run_supercontinuum_comparison():
 
     print(f"Simulation complete!")
     print(f"  z points: {len(result.z)}")
-    print(f"  Initial energy: {np.sum(np.abs(result.a_v[0])**2) * grid.dv:.6e} J")
-    print(f"  Final energy: {np.sum(np.abs(result.a_v[-1])**2) * grid.dv:.6e} J")
-    print(f"  Initial peak wavelength: {c/grid.v_grid[np.argmax(np.abs(result.a_v[0]))]*1e9:.1f} nm")
-    print(f"  Final peak wavelength: {c/grid.v_grid[np.argmax(np.abs(result.a_v[-1]))]*1e9:.1f} nm")
+    print(f"  Initial energy: {np.sum(np.abs(result.a_v[0, 0])**2) * grid.dv:.6e} J")
+    print(f"  Final energy: {np.sum(np.abs(result.a_v[-1, 0])**2) * grid.dv:.6e} J")
+    print(f"  Initial peak wavelength: {c/grid.v_grid[np.argmax(np.abs(result.a_v[0, 0]))]*1e9:.1f} nm")
+    print(f"  Final peak wavelength: {c/grid.v_grid[np.argmax(np.abs(result.a_v[-1, 0]))]*1e9:.1f} nm")
 
     # ====================================================================
     # COMPARISON
@@ -172,6 +172,7 @@ def run_supercontinuum_comparison():
 
     old_a_v = a_v
     new_a_v = result.a_v
+    new_a_v = new_a_v[:, 0, :]  # squeeze: (n_records, 1, n) -> (n_records, n)
 
     # Initial state
     print(f"\nInitial state:")

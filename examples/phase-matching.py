@@ -263,13 +263,13 @@ t_window = grid.n * grid.dt
 # Phase mismatched
 plt.plot(
     res_pmm.z/L_C,
-    np.abs(res_pmm.a_v[:,idx_sh])**2 * grid.dv/t_window/p_avg/y_scale,
+    np.abs(res_pmm.a_v[:,0,idx_sh])**2 * grid.dv/t_window/p_avg/y_scale,
     label="Phase Mismatched")
 
 # Quasi-phase matched
 plt.plot(
     res_qpm.z/L_C,
-    np.abs(res_qpm.a_v[:,idx_sh])**2 * grid.dv/t_window/p_avg/y_scale,
+    np.abs(res_qpm.a_v[:,0,idx_sh])**2 * grid.dv/t_window/p_avg/y_scale,
     label="Quasi-Phase Matched")
 plt.ylim(plt.ylim())
 
@@ -328,7 +328,7 @@ fig = plt.figure("Phase-Matched Pump Depletion", clear=True)
 # Second harmonic
 plt.plot(
     res.z/length,
-    100*np.abs(res.a_v[:,idx_sh])**2 * grid.dv/t_window/p_avg,
+    100*np.abs(res.a_v[:,0,idx_sh])**2 * grid.dv/t_window/p_avg,
     label="Second Harmonic")
 plt.ylim(plt.ylim())
 
@@ -344,7 +344,7 @@ plt.plot(
 # Fundamental
 plt.plot(
     res.z/length,
-    100*np.abs(res.a_v[:,idx_fn])**2 * grid.dv/t_window/p_avg,
+    100*np.abs(res.a_v[:,0,idx_fn])**2 * grid.dv/t_window/p_avg,
     label="Fundamental", c="k", zorder=-2)
 
 plt.legend()
