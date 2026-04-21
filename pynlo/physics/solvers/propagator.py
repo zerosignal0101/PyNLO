@@ -172,10 +172,10 @@ class Propagator:
             from pynlo.results import SimulationResult
 
             # Get initial and final states in monotonic order
-            a_v_initial = initial_state.a_v_monotonic
-            a_v_final = state.a_v_monotonic
-            a_t_initial = initial_state.to_time(ctx)
-            a_t_final = state.to_time(ctx)
+            a_v_initial = ctx.array.to_host(initial_state.a_v_monotonic)
+            a_v_final = ctx.array.to_host(state.a_v_monotonic)
+            a_t_initial = ctx.array.to_host(initial_state.to_time(ctx))
+            a_t_final = ctx.array.to_host(state.to_time(ctx))
 
             # Stack along first axis: (2, n_comp, n)
             a_v = np.stack([a_v_initial, a_v_final], axis=0)
