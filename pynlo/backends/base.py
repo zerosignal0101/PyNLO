@@ -55,6 +55,30 @@ class ArrayBackend(Protocol):
         """Compute squared absolute value (|x|^2 = x.real^2 + x.imag^2)."""
         ...
 
+    def add(self, a: Any, b: Any, out: Any = None) -> Any:
+        """Compute a + b, optionally writing into out."""
+        ...
+
+    def multiply(self, a: Any, b: Any, out: Any = None) -> Any:
+        """Compute a * b, optionally writing into out."""
+        ...
+
+    def scaled_add(self, a: Any, b: Any, alpha: Any, out: Any = None) -> Any:
+        """Compute a + alpha * b, optionally writing into out."""
+        ...
+
+    def subtract(self, a: Any, b: Any, out: Any = None) -> Any:
+        """Compute a - b, optionally writing into out."""
+        ...
+
+    def abs2_into(self, x: Any, out: Any) -> Any:
+        """Compute |x|^2 = x.real^2 + x.imag^2 and write into out (real buffer)."""
+        ...
+
+    def copyto(self, dst: Any, src: Any) -> None:
+        """Copy src into dst (like xp.copyto)."""
+        ...
+
     def max(self, x: Any) -> Any:
         """Find maximum value in array."""
         ...
@@ -71,11 +95,14 @@ class ArrayBackend(Protocol):
         """Extract a single scalar value to Python float."""
         ...
 
-    def l2_error(self, a4: Any, a3: Any) -> float:
+    def l2_error(self, a4: Any, a3: Any, scratch: Any = None) -> float:
         """
         Compute L2 relative error between two arrays.
 
         Returns sqrt(sum(|a4-a3|^2) / sum(|a4|^2)).
+
+        If scratch is provided (complex array), it is used as temporary
+        storage to avoid allocating a diff array.
 
         """
         ...

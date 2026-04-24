@@ -59,6 +59,31 @@ class CuPyArrayBackend(ArrayBackend):
         """Compute |x|^2 = x.real^2 + x.imag^2."""
         return x.real**2 + x.imag**2
 
+    def add(self, a, b, out: 'cp.ndarray' | None = None) -> 'cp.ndarray':
+        return self.xp.add(a, b, out=out)
+
+    def multiply(self, a, b, out: 'cp.ndarray' | None = None) -> 'cp.ndarray':
+        return self.xp.multiply(a, b, out=out)
+
+    def scaled_add(self, a, b, alpha, out: 'cp.ndarray' | None = None) -> 'cp.ndarray':
+        if out is None:
+            return a + alpha * b
+        self.xp.multiply(b, alpha, out=out)
+        self.xp.add(a, out, out=out)
+        return out
+
+    def subtract(self, a: 'cp.ndarray', b: 'cp.ndarray', out: 'cp.ndarray' | None = None) -> 'cp.ndarray':
+        return self.xp.subtract(a, b, out=out)
+
+    def abs2_into(self, x: 'cp.ndarray', out: 'cp.ndarray') -> 'cp.ndarray':
+        """Compute |x|^2 and write into real buffer out."""
+        self.xp.multiply(x.real, x.real, out=out)
+        self.xp.add(out, self.xp.multiply(x.imag, x.imag), out=out)
+        return out
+
+    def copyto(self, dst: 'cp.ndarray', src: 'cp.ndarray') -> None:
+        self.xp.copyto(dst, src)
+
     def max(self, x: 'cp.ndarray') -> 'cp.ndarray':
         return cp.max(x)
 
@@ -75,11 +100,18 @@ class CuPyArrayBackend(ArrayBackend):
             return x
         return float(x.item())
 
-    def l2_error(self, a4: 'cp.ndarray', a3: 'cp.ndarray') -> float:
+    def l2_error(self, a4: 'cp.ndarray', a3: 'cp.ndarray', scratch: 'cp.ndarray' | None = None) -> float:
         """Compute L2 relative error: sqrt(sum(|a4-a3|^2) / sum(|a4|^2))."""
+        xp = self.xp
+        if scratch is not None:
+            xp.subtract(a4, a3, out=scratch)
+            diff_sq = self.sum(self.abs2(scratch))
+        else:
+            # Allocate temporary: abs2(a4 - a3) creates 2 intermediate arrays
+            diff = xp.subtract(a4, a3)  # temp 1
+            diff_sq = self.sum(self.abs2(diff))  # temp 2 (abs2 returns new array)
         norm_sq = self.sum(self.abs2(a4))
-        diff_sq = self.sum(self.abs2(a4 - a3))
-        result = self.xp.sqrt(diff_sq / norm_sq)
+        result = xp.sqrt(diff_sq / norm_sq)
         return float(result)
 
 
@@ -100,6 +132,9 @@ class CuPyFFTBackend(FFTBackend):
         result = cp.fft.fft(x, axis=axis)
         if norm_scale != 1.0:
             result *= norm_scale
+        if out is not None:
+            cp.copyto(out, result)
+            return out
         return result
 
     def ifft(
@@ -109,8 +144,12 @@ class CuPyFFTBackend(FFTBackend):
         norm_scale: float = 1.0,
         out: 'cp.ndarray' | None = None,
     ) -> 'cp.ndarray':
-        # cupy.ifft normalizes by 1/n, so we adjust for norm_scale
-        result = cp.fft.ifft(x, axis=axis) / norm_scale
+        result = cp.fft.ifft(x, axis=axis)
+        if norm_scale != 1.0:
+            result /= norm_scale
+        if out is not None:
+            cp.copyto(out, result)
+            return out
         return result
 
     def rfft(
@@ -123,6 +162,9 @@ class CuPyFFTBackend(FFTBackend):
         result = cp.fft.rfft(x, axis=axis)
         if norm_scale != 1.0:
             result *= norm_scale
+        if out is not None:
+            cp.copyto(out, result)
+            return out
         return result
 
     def irfft(
@@ -133,7 +175,12 @@ class CuPyFFTBackend(FFTBackend):
         norm_scale: float = 1.0,
         out: 'cp.ndarray' | None = None,
     ) -> 'cp.ndarray':
-        result = cp.fft.irfft(x, n=n, axis=axis) / norm_scale
+        result = cp.fft.irfft(x, n=n, axis=axis)
+        if norm_scale != 1.0:
+            result /= norm_scale
+        if out is not None:
+            cp.copyto(out, result)
+            return out
         return result
 
     def fftshift(self, x: 'cp.ndarray', axes: int = -1) -> 'cp.ndarray':

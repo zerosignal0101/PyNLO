@@ -16,6 +16,10 @@ if TYPE_CHECKING:
     from pynlo.physics.solvers.recorder import Recorder
     from pynlo.results import SimulationResult
 
+from pynlo.utility.logger import get_logger
+
+_log = get_logger("pynlo.propagator")
+
 # Forward reference to PropagationEquation
 from typing import TYPE_CHECKING as _TYPE_CHECKING
 if _TYPE_CHECKING:
@@ -92,6 +96,12 @@ class Propagator:
             recorder.initialize(n_records, initial_state)
             recorder.record(z_start, initial_state, ctx)
 
+        # Initialize workspace buffers for zero-allocation stepping
+        stepper.init_workspace(ctx)
+
+        _log.info(f"Workspace initialized, total={ctx.workspace.total_bytes() / 1e6:.1f} MB")
+        _log.debug(f"Workspace: {ctx.workspace.summary()}")
+
         # Iteratively estimate initial step size
         initial_guess = min(10e-6, (z_end - z_start) / (n_records - 1))
         dz = self._estimate_step_size(initial_state, z_start, initial_guess, stepper, controller, ctx)
@@ -112,13 +122,14 @@ class Propagator:
 
         # Outer loop over consecutive recording stops
         for z_stop in z_grid[1:]:
-            
+            _log.info(f"--- Starting segment to z_stop={z_stop:.4f} m ---")
+
             # Inner loop connecting z to the target z_stop
             while z < z_stop * (1 - 1e-12):
                 iteration_count += 1
                 if iteration_count > max_iterations:
                     raise RuntimeError(f"Max iterations exceeded at z={z:.6f} m.")
-                
+
                 z_next = z + dz
                 if z_next >= z_stop:
                     final_step = True
@@ -132,7 +143,7 @@ class Propagator:
 
                 # Perform IP Step
                 result = stepper.step(state.a_v, z, dz_step, ctx, cache)
-                
+
                 # Check acceptability of the step
                 accept, next_dz = controller.update(
                     dz_step, result.error, final_step=final_step, dz_adaptive=dz_adaptive
@@ -142,13 +153,15 @@ class Propagator:
                     # Reject step: reduce step size and retry
                     dz = next_dz
                     cache = None
+                    _log.debug(f"  REJECT z={z:.6f} dz={dz_step:.4e} error={result.error:.2e} new_dz={dz:.4e}")
                 else:
                     # Accept step: advance states
                     z = z_next
                     state.a_v = result.a4
                     cache = result.cache
                     dz = next_dz
-                    
+                    _log.debug(f"  ACCEPT z={z:.6f} dz={dz_step:.4e} error={result.error:.2e} next_dz={dz:.4e}")
+
                 # Clip step
                 dz = np.clip(dz, min_dz, max_dz)
 
@@ -163,7 +176,8 @@ class Propagator:
             if self.enable_progress:
                 progress = 100 * (z - z_start) / (z_end - z_start)
                 if progress - last_progress >= 5 or z >= z_end * (1 - 1e-12):
-                    print(f"Progress: {progress:.1f}% (z = {z:.4f} m, dz = {dz:.4e} m)")
+                    ws_info = ctx.workspace.summary() if ctx.workspace else "N/A"
+                    _log.info(f"Progress: {progress:.1f}% (z={z:.4f}m, dz={dz:.4e}m) WS: {ws_info}")
                     last_progress = progress
 
         if recorder is not None:

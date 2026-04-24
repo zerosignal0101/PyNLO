@@ -16,33 +16,42 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from pynlo.utility.logger import get_logger
+
+_log = get_logger("pynlo.effects")
+
 if TYPE_CHECKING:
     from pynlo.backends import ComputeContext
     from pynlo.physics import Grid
     from pynlo.physics.medium.snapshot import MediumSnapshot
+
+from pynlo.physics.effects.kerr import _resolve_gamma, _resolve_r3, _inplace_multiply_complex_real
 
 
 class ManakovKerrEffect:
     """
     Manakov Kerr nonlinear effect (SPM + XPM for both polarizations).
 
-    The Manakov equation computes nonlinear effects using total intensity:
-        |A|² = |Aₓ|² + |Aᵧ|²
-
-    Both polarizations see the same nonlinear phase shift from the total
-    intensity, implementing cross-phase modulation (XPM) alongside self-phase
-    modulation (SPM).
-
     Parameters
     ----------
     gamma : float
         Nonlinear parameter (in 1/(W*m)), including Manakov factor.
-        Should be in FFT order (for direct multiplication in frequency domain).
 
     """
 
     def __init__(self, gamma: float):
         self.gamma = gamma
+
+    def init_workspace(self, grid: Grid, ctx: ComputeContext) -> None:
+        """Pre-allocate workspace buffers for zero-allocation evaluate()."""
+        ws = ctx.workspace
+        n = grid.n
+        ws.get("manakov.a_x_t", shape=(n,), dtype=ctx.complex_dtype)
+        ws.get("manakov.a_y_t", shape=(n,), dtype=ctx.complex_dtype)
+        ws.get("manakov.I_total", shape=(n,), dtype=ctx.real_dtype)
+        ws.get("manakov.I_scratch", shape=(n,), dtype=ctx.real_dtype)
+        ws.get("manakov.result", shape=(2, n), dtype=ctx.complex_dtype)
+        _log.debug(f"ManakovKerrEffect init: n={n}, shape=(2,{n}), WS={ws.summary()}")
 
     def evaluate(
         self,
@@ -52,75 +61,50 @@ class ManakovKerrEffect:
         ctx: ComputeContext,
         out: Any | None = None,
     ) -> Any:
-        """
-        Evaluate the Manakov Kerr nonlinear effect.
+        """Evaluate the Manakov Kerr nonlinear effect.
 
         Computes: N(a) = -1j*gamma * [aₓ * |A|², aᵧ * |A|²]
-        where |A|² = |Aₓ|² + |Aᵧ|² is the total intensity.
-
-        Parameters
-        ----------
-        a_v : array, shape (2, n)
-            Field in FFT order (both polarizations).
-        snapshot : MediumSnapshot
-            Medium properties (gamma may be overridden from this if z-dependent).
-        grid : Grid
-            The frequency/time grid.
-        ctx : ComputeContext
-            Compute context.
-        out : array, optional
-            Output array for in-place computation.
-
-        Returns
-        -------
-        array, shape (2, n)
-            The action of the Manakov nonlinear operator in frequency domain.
-
+        where |A|² = |Aₓ|² + |Aᵧ|².
         """
-        # Get gamma from snapshot (use cached gamma_fft if available)
-        if hasattr(snapshot, 'gamma') and snapshot.gamma is not None:
-            if snapshot.gamma_fft is not None:
-                gamma = snapshot.gamma_fft
-            else:
-                gamma_array = ctx.array.asarray(snapshot.gamma)
-                if hasattr(gamma_array, 'shape') and len(gamma_array.shape) > 0:
-                    gamma = ctx.fft.ifftshift(gamma_array)
-                else:
-                    gamma = gamma_array
-                snapshot.gamma_fft = gamma
-        else:
-            gamma = self.gamma
+        ws = ctx.workspace
+        xp = ctx.array.xp
+        gamma = _resolve_gamma(self.gamma, snapshot, ctx)
+
+        # Get workspace buffers
+        a_x_t = ws.get("manakov.a_x_t", shape=(grid.n,), dtype=ctx.complex_dtype)
+        a_y_t = ws.get("manakov.a_y_t", shape=(grid.n,), dtype=ctx.complex_dtype)
+        I_total = ws.get("manakov.I_total", shape=(grid.n,), dtype=ctx.real_dtype)
+        I_scratch = ws.get("manakov.I_scratch", shape=(grid.n,), dtype=ctx.real_dtype)
+        result = out if out is not None else ws.get("manakov.result", shape=(2, grid.n), dtype=ctx.complex_dtype)
 
         # IFFT both polarizations to time domain
-        a_x_t = ctx.fft.ifft(a_v[0], axis=-1, norm_scale=grid.dt, out=out)
-        a_y_t = ctx.fft.ifft(a_v[1], axis=-1, norm_scale=grid.dt)
+        ctx.fft.ifft(a_v[0], axis=-1, norm_scale=grid.dt, out=a_x_t)
+        ctx.fft.ifft(a_v[1], axis=-1, norm_scale=grid.dt, out=a_y_t)
 
-        # Compute intensities
-        I_x = ctx.array.abs2(a_x_t)
-        I_y = ctx.array.abs2(a_y_t)
+        # Intensities: |a_x_t|^2 → I_total, |a_y_t|^2 → I_scratch
+        ctx.array.abs2_into(a_x_t, I_total)
+        ctx.array.abs2_into(a_y_t, I_scratch)
 
-        # Total intensity (SPM + XPM)
-        I_total = I_x + I_y
+        # Total intensity: I_total = I_x + I_y
+        xp.add(I_total, I_scratch, out=I_total)
 
-        # Nonlinear terms for each polarization
-        nl_x_t = a_x_t * I_total
-        nl_y_t = a_y_t * I_total
+        # In-place: a_x_t *= I_total, a_y_t *= I_total
+        _inplace_multiply_complex_real(a_x_t, I_total, xp)
+        _inplace_multiply_complex_real(a_y_t, I_total, xp)
 
-        # FFT back to frequency domain
-        nl_x_v = ctx.fft.fft(nl_x_t, axis=-1, norm_scale=grid.dt)
-        nl_y_v = ctx.fft.fft(nl_y_t, axis=-1, norm_scale=grid.dt)
+        # FFT back to frequency domain → result rows
+        ctx.fft.fft(a_x_t, axis=-1, norm_scale=grid.dt, out=result[0])
+        ctx.fft.fft(a_y_t, axis=-1, norm_scale=grid.dt, out=result[1])
 
-        # Apply gamma: -1j * gamma * nl_v
-        return -1j * gamma * np.stack([nl_x_v, nl_y_v], axis=0)
+        # Apply gamma in-place: result *= -1j * gamma
+        xp.multiply(result, -1j * gamma, out=result)
+
+        return result
 
 
 class ManakovKerrRamanEffect:
     """
     Manakov Kerr effect with Raman scattering.
-
-    Implements the Manakov equation with Raman scattering, where the
-    total intensity (both polarizations) is convolved with the Raman
-    response before applying the nonlinear phase shift.
 
     Parameters
     ----------
@@ -135,6 +119,18 @@ class ManakovKerrRamanEffect:
         self.gamma = gamma
         self._r3_static = r3
 
+    def init_workspace(self, grid: Grid, ctx: ComputeContext) -> None:
+        """Pre-allocate workspace buffers for zero-allocation evaluate()."""
+        ws = ctx.workspace
+        n = grid.n
+        ws.get("manakov_raman.a_x_t", shape=(n,), dtype=ctx.complex_dtype)
+        ws.get("manakov_raman.a_y_t", shape=(n,), dtype=ctx.complex_dtype)
+        ws.get("manakov_raman.I_total", shape=(n,), dtype=ctx.real_dtype)
+        ws.get("manakov_raman.I_scratch", shape=(n,), dtype=ctx.real_dtype)
+        ws.get("manakov_raman.I_rv", shape=(n // 2 + 1,), dtype=ctx.complex_dtype)
+        ws.get("manakov_raman.result", shape=(2, n), dtype=ctx.complex_dtype)
+        _log.debug(f"ManakovKerrRamanEffect init: n={n}, shape=(2,{n}), WS={ws.summary()}")
+
     def evaluate(
         self,
         a_v: Any,
@@ -143,77 +139,52 @@ class ManakovKerrRamanEffect:
         ctx: ComputeContext,
         out: Any | None = None,
     ) -> Any:
-        """
-        Evaluate the Manakov Kerr+Raman nonlinear effect.
+        """Evaluate the Manakov Kerr+Raman nonlinear effect."""
+        ws = ctx.workspace
+        xp = ctx.array.xp
+        gamma = _resolve_gamma(self.gamma, snapshot, ctx)
+        r3 = _resolve_r3(self._r3_static, snapshot)
 
-        Parameters
-        ----------
-        a_v : array, shape (2, n)
-            Field in FFT order (both polarizations).
-        snapshot : MediumSnapshot
-            Medium properties.
-        grid : Grid
-            The frequency/time grid.
-        ctx : ComputeContext
-            Compute context.
-        out : array, optional
-            Output array for in-place computation.
-
-        Returns
-        -------
-        array, shape (2, n)
-            The action of the Manakov Kerr+Raman operator.
-
-        """
-        # Get gamma from snapshot (use cached gamma_fft if available)
-        if hasattr(snapshot, 'gamma') and snapshot.gamma is not None:
-            if snapshot.gamma_fft is not None:
-                gamma = snapshot.gamma_fft
-            else:
-                gamma_array = ctx.array.asarray(snapshot.gamma)
-                if hasattr(gamma_array, 'shape') and len(gamma_array.shape) > 0:
-                    gamma = ctx.fft.ifftshift(gamma_array)
-                else:
-                    gamma = gamma_array
-                snapshot.gamma_fft = gamma
-        else:
-            gamma = self.gamma
-
-        # Get r3 from snapshot or use static
-        if hasattr(snapshot, 'r3') and snapshot.r3 is not None:
-            r3 = snapshot.r3
-        else:
-            r3 = self._r3_static
+        # Get workspace buffers
+        a_x_t = ws.get("manakov_raman.a_x_t", shape=(grid.n,), dtype=ctx.complex_dtype)
+        a_y_t = ws.get("manakov_raman.a_y_t", shape=(grid.n,), dtype=ctx.complex_dtype)
+        I_total = ws.get("manakov_raman.I_total", shape=(grid.n,), dtype=ctx.real_dtype)
+        I_scratch = ws.get("manakov_raman.I_scratch", shape=(grid.n,), dtype=ctx.real_dtype)
+        result = out if out is not None else ws.get("manakov_raman.result", shape=(2, grid.n), dtype=ctx.complex_dtype)
 
         # IFFT both polarizations to time domain
-        a_x_t = ctx.fft.ifft(a_v[0], axis=-1, norm_scale=grid.dt, out=out)
-        a_y_t = ctx.fft.ifft(a_v[1], axis=-1, norm_scale=grid.dt)
+        ctx.fft.ifft(a_v[0], axis=-1, norm_scale=grid.dt, out=a_x_t)
+        ctx.fft.ifft(a_v[1], axis=-1, norm_scale=grid.dt, out=a_y_t)
 
-        # Compute intensities
-        I_x = ctx.array.abs2(a_x_t)
-        I_y = ctx.array.abs2(a_y_t)
+        # Intensities: |a_x_t|^2 → I_total, |a_y_t|^2 → I_scratch
+        ctx.array.abs2_into(a_x_t, I_total)
+        ctx.array.abs2_into(a_y_t, I_scratch)
 
-        # Total intensity (SPM + XPM)
-        I_total = I_x + I_y
+        # Total intensity: I_total = I_x + I_y
+        xp.add(I_total, I_scratch, out=I_total)
 
         # Apply Raman convolution if available
         if r3 is not None:
-            # RFFT of total intensity
-            I_rv = ctx.fft.rfft(I_total, axis=-1, norm_scale=grid.dt)
+            I_rv = ws.get("manakov_raman.I_rv", shape=(grid.n // 2 + 1,), dtype=ctx.complex_dtype)
 
-            # Convolve with Raman response
-            Ir_rv = r3 * I_rv
+            # RFFT of total intensity → I_rv
+            ctx.fft.rfft(I_total, axis=-1, norm_scale=grid.dt, out=I_rv)
 
-            # IRFFT back to time domain
-            I_total = ctx.fft.irfft(Ir_rv, n=grid.n, axis=-1, norm_scale=grid.dt)
+            # Convolve with Raman response (in-place)
+            xp.multiply(I_rv, r3, out=I_rv)
 
-        # Nonlinear terms for each polarization
-        nl_x_t = a_x_t * I_total
-        nl_y_t = a_y_t * I_total
+            # IRFFT back → I_total (overwrite)
+            ctx.fft.irfft(I_rv, n=grid.n, axis=-1, norm_scale=grid.dt, out=I_total)
 
-        # FFT back to frequency domain
-        nl_x_v = ctx.fft.fft(nl_x_t, axis=-1, norm_scale=grid.dt)
-        nl_y_v = ctx.fft.fft(nl_y_t, axis=-1, norm_scale=grid.dt)
+        # In-place: a_x_t *= I_total, a_y_t *= I_total
+        _inplace_multiply_complex_real(a_x_t, I_total, xp)
+        _inplace_multiply_complex_real(a_y_t, I_total, xp)
 
-        # Apply gamma: -1j * gamma * nl_v
-        return -1j * gamma * np.stack([nl_x_v, nl_y_v], axis=0)
+        # FFT back to frequency domain → result rows
+        ctx.fft.fft(a_x_t, axis=-1, norm_scale=grid.dt, out=result[0])
+        ctx.fft.fft(a_y_t, axis=-1, norm_scale=grid.dt, out=result[1])
+
+        # Apply gamma in-place: result *= -1j * gamma
+        xp.multiply(result, -1j * gamma, out=result)
+
+        return result

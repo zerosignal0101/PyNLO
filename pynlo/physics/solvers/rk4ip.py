@@ -7,12 +7,14 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from pynlo.physics.solvers.stepper_base import StepCache, StepResult
+from pynlo.utility.logger import get_logger
+
+_log = get_logger("pynlo.stepper")
 
 if TYPE_CHECKING:
     from pynlo.backends import ComputeContext
     from pynlo.physics import Grid
 
-# Forward reference to PropagationEquation
 from typing import TYPE_CHECKING as _TYPE_CHECKING
 if _TYPE_CHECKING:
     from pynlo.physics.equations.base import PropagationEquation
@@ -44,6 +46,43 @@ class RK4IPStepper:
         self.equation = equation
         self._linear_half_step_cache = None
         self._cached_dz = None
+        self._workspace_initialized = False
+        self._n_comp = None
+
+    def init_workspace(self, ctx: ComputeContext) -> None:
+        """
+        Pre-allocate all workspace buffers for the stepper and its nonlinear effect.
+
+        Must be called before the first step() call. Allocates buffers once
+        so that step() performs zero temporary array allocations.
+        """
+        grid = self.equation.grid
+        from pynlo.physics.effects.manakov import ManakovKerrEffect, ManakovKerrRamanEffect
+        n_comp = 2 if isinstance(self.equation.nonlinear, (ManakovKerrEffect, ManakovKerrRamanEffect)) else 1
+        self._n_comp = n_comp  # Store for use in _step_workspace
+        shape = (n_comp, grid.n)
+
+        ws = ctx.workspace
+        _log.info(f"INIT WORKSPACE: n_comp={n_comp}, grid.n={grid.n}, shape={shape}")
+
+        # Stepper-level complex buffers
+        for name in ["step.ai", "step.ai_next", "step.ki",
+                      "step.k4", "step.k5", "step.b",
+                      "step.a_RK4", "step.a_RK3", "step.scratch"]:
+            ws.get(name, shape=shape, dtype=ctx.complex_dtype)
+        # Real buffer for error computation scratch (must be complex for l2_error out=)
+        ws.get("step.error_scratch", shape=shape, dtype=ctx.complex_dtype)
+
+        # Let the nonlinear effect initialize its own workspace
+        if hasattr(self.equation.nonlinear, 'init_workspace'):
+            _log.info(f"  Init nonlinear workspace for {type(self.equation.nonlinear).__name__}")
+            self.equation.nonlinear.init_workspace(grid, ctx)
+
+        ws_total_mb = ws.total_bytes() / 1e6
+        _log.info(f"  Total workspace after init: {ws_total_mb:.1f} MB, buffers={len(ws)}")
+        _log.debug(f"  Workspace summary: {ws.summary()}")
+
+        self._workspace_initialized = True
 
     def _linear_half_step(self, dz: float, ctx: ComputeContext) -> Any:
         """
@@ -83,104 +122,139 @@ class RK4IPStepper:
     ) -> StepResult:
         """
         Perform one ERK4(3)-IP step.
-
-        Parameters
-        ----------
-        a_v : array
-            Input field in FFT order.
-        z : float
-            Starting z-position.
-        dz : float
-            Step size.
-        ctx : ComputeContext
-            Compute context.
-        cache : StepCache, optional
-            Cache from previous step for continuity.
-
-        Returns
-        -------
-        StepResult
-            The step result with 4th and 3rd order estimates, error, and new cache.
-
         """
-        #---- k1: Linear half-step
+        xp = ctx.array.xp
         u_half = self._linear_half_step(dz, ctx)
-        ai = u_half * a_v  # Into interaction picture
-
-        # Get medium snapshot at starting position
         snapshot_start = self.equation.medium.evaluate(z)
 
-        # Use cached k5 if available (for continuous steps within same domain)
-        # Note: Domain inversion positions are handled by Propagator which
-        # ensures steps don't cross inversion boundaries by inserting stops.
-        if cache is not None and cache.k5 is not None:
-            k5 = cache.k5  # N(a_v) from previous step, in lab frame
+        if self._workspace_initialized:
+            return self._step_workspace(a_v, z, dz, ctx, cache, u_half, snapshot_start, xp)
         else:
-            k5 = self.equation.nonlinear.evaluate(
-                a_v, snapshot_start, self.equation.grid, ctx
-            )  # N(a_v) in lab frame
-        # Transform to interaction picture: ki1 = ip_v * N(a_v)
-        ki1 = u_half * k5
+            raise RuntimeError("Workspace has not been initialized.")
+
+    def _step_workspace(
+        self,
+        a_v: Any,
+        z: float,
+        dz: float,
+        ctx: ComputeContext,
+        cache: StepCache | None,
+        u_half: Any,
+        snapshot_start: Any,
+        xp: Any,
+    ) -> StepResult:
+        """ERK4(3)-IP step using pre-allocated workspace buffers (v2: incremental bi)."""
+        ws = ctx.workspace
+        grid = self.equation.grid
+        equation = self.equation
+
+        # Get workspace buffers
+        ai_shape = (self._n_comp, grid.n)
+        ai = ws.get("step.ai", shape=ai_shape)           # interaction picture field
+        ai_next = ws.get("step.ai_next", shape=ai_shape) # RK sub-step results (ai2, ai3, ai4)
+        ki = ws.get("step.ki", shape=ai_shape)           # current nonlinear action (reused for ki1..ki3)
+        k4_buf = ws.get("step.k4", shape=ai_shape)       # k4 nonlinear action
+        k5_buf = ws.get("step.k5", shape=ai_shape)       # k5 nonlinear action
+        b_buf = ws.get("step.b", shape=ai_shape)         # bi accumulator, then b
+        a_RK4 = ws.get("step.a_RK4", shape=ai_shape)     # 4th order result
+        a_RK3 = ws.get("step.a_RK3", shape=ai_shape)     # 3rd order result
+        scratch = ws.get("step.scratch", shape=ai_shape) # general scratch
+        error_scratch = ws.get("step.error_scratch", shape=ai_shape)
+
+        _log.debug(f"STEP z={z:.4f} dz={dz:.4e} WS={ws.summary()}")
+
+        #---- Transform to interaction picture: ai = u_half * a_v
+        xp.multiply(u_half, a_v, out=ai)
+
+        #---- k5 (cached or computed)
+        if cache is not None and cache.k5 is not None:
+            ctx.array.copyto(k5_buf, cache.k5)
+        else:
+            equation.nonlinear.evaluate(a_v, snapshot_start, grid, ctx, out=k5_buf)
+
+        #---- ki1 = u_half * k5 → ki buffer
+        xp.multiply(u_half, k5_buf, out=ki)
+
+        # Start bi accumulation: b_buf = ki1
+        ctx.array.copyto(b_buf, ki)
 
         #---- k2: First half step
         z_half = z + dz / 2
-        snapshot_half = self.equation.medium.evaluate(z_half)
+        snapshot_half = equation.medium.evaluate(z_half)
 
-        ai2 = self._rk1(ai, ki1, dz / 2, ctx)
-        ki2 = self.equation.nonlinear.evaluate(ai2, snapshot_half, self.equation.grid, ctx)
+        # ai2 = ai + (dz/2) * ki1
+        self._rk1_inplace(ai, ki, dz / 2, xp, out=ai_next)
+        # ki2 = N(ai2)
+        equation.nonlinear.evaluate(ai_next, snapshot_half, grid, ctx, out=ki)
+
+        # Accumulate bi: b_buf += 2 * ki2
+        xp.multiply(ki, 2.0, out=scratch)
+        xp.add(b_buf, scratch, out=b_buf)
 
         #---- k3: Second half step
-        ai3 = self._rk1(ai, ki2, dz / 2, ctx)
-        ki3 = self.equation.nonlinear.evaluate(ai3, snapshot_half, self.equation.grid, ctx)
+        # ai3 = ai + (dz/2) * ki2
+        self._rk1_inplace(ai, ki, dz / 2, xp, out=ai_next)
+        # ki3 = N(ai3)
+        equation.nonlinear.evaluate(ai_next, snapshot_half, grid, ctx, out=ki)
+
+        # Accumulate bi: b_buf += 2 * ki3
+        xp.multiply(ki, 2.0, out=scratch)
+        xp.add(b_buf, scratch, out=b_buf)
+
+        # Finalize bi: b_buf = ai + (dz/6) * b_buf
+        xp.multiply(b_buf, dz / 6.0, out=b_buf)
+        xp.add(ai, b_buf, out=b_buf)  # b_buf is now bi
 
         #---- k4: Full step
         z_end = z + dz
-        snapshot_end = self.equation.medium.evaluate(z_end)
-
-        # Update linear operator at new position if z-dependent
+        snapshot_end = equation.medium.evaluate(z_end)
         u_half_end = self._linear_half_step(dz, ctx)
 
-        ai4 = self._rk1(ai, ki3, dz, ctx)
-        a4 = u_half_end * ai4  # Out of interaction picture
+        # ai4 = ai + dz * ki3
+        self._rk1_inplace(ai, ki, dz, xp, out=ai_next)
+        # a4 = u_half_end * ai4  (out of interaction picture)
+        xp.multiply(u_half_end, ai_next, out=scratch)
+        # k4 = N(a4)
+        equation.nonlinear.evaluate(scratch, snapshot_end, grid, ctx, out=k4_buf)
 
-        k4 = self.equation.nonlinear.evaluate(a4, snapshot_end, self.equation.grid, ctx)
+        #---- b = u_half_end * bi  (out of interaction picture)
+        xp.multiply(u_half_end, b_buf, out=b_buf)  # b_buf is now b
 
-        #---- RK4: 4th order result
-        b_i = self._rk4_bi(ai, ki1, ki2, ki3, dz, ctx)
-        b = u_half_end * b_i  # Out of interaction picture
-        a_RK4 = self._rk4_final(b, k4, dz, ctx)
+        #---- a_RK4 = b + (dz/6) * k4
+        xp.multiply(k4_buf, dz / 6.0, out=scratch)
+        xp.add(b_buf, scratch, out=a_RK4)
 
-        #---- k5: Nonlinear action on 4th order result
-        k5 = self.equation.nonlinear.evaluate(a_RK4, snapshot_end, self.equation.grid, ctx)
+        #---- k5 = N(a_RK4)
+        equation.nonlinear.evaluate(a_RK4, snapshot_end, grid, ctx, out=k5_buf)
 
-        #---- RK3: 3rd order result
-        a_RK3 = self._rk3(b, k4, k5, dz, ctx)
+        #---- a_RK3 = b + (dz/30) * (2*k4 + 3*k5)
+        xp.multiply(k4_buf, 2.0, out=scratch)
+        xp.multiply(k5_buf, 3.0, out=ai_next)                   # reuse ai_next as temp
+        xp.add(scratch, ai_next, out=scratch)                    # scratch = 2*k4 + 3*k5
+        xp.multiply(scratch, dz / 30.0, out=scratch)
+        xp.add(b_buf, scratch, out=a_RK3)
 
         #---- Estimate error
-        error = ctx.array.l2_error(a_RK4, a_RK3)
+        error = ctx.array.l2_error(a_RK4, a_RK3, scratch=error_scratch)
         error_scalar = ctx.array.scalar_to_python(error)
 
-        #---- Create new cache
-        new_cache = StepCache(k5=k5, z_end=z_end, snapshot_end=snapshot_end)
+        _log.debug(f"  STEP RESULT z={z:.4f} dz={dz:.4e} error={error_scalar:.2e}")
 
-        return StepResult(a4=a_RK4, a3=a_RK3, error=error_scalar, cache=new_cache)
+        #---- Create new cache (k5_buf is already in workspace, copy for the cache)
+        k5_copy_size_mb = k5_buf.nbytes / 1e6
+        _log.debug(f"  CACHE COPY: k5_buf={k5_copy_size_mb:.1f}MB, WS before copy: {ws.summary()}")
+        new_cache = StepCache(k5=k5_buf.copy(), z_end=z_end, snapshot_end=snapshot_end)
+        _log.debug(f"  CACHE COPY done, WS after copy: {ws.summary()}")
 
-    @staticmethod
-    def _rk1(ai: Any, ki: Any, dz: float, ctx: ComputeContext) -> Any:
-        """1st-order Runge-Kutta step: ai -> ai + dz*ki."""
-        return ai + dz * ki
+        a4_copy_size_mb = a_RK4.nbytes / 1e6
+        a3_copy_size_mb = a_RK3.nbytes / 1e6
+        _log.debug(f"  RESULT COPY: a_RK4={a4_copy_size_mb:.1f}MB, a_RK3={a3_copy_size_mb:.1f}MB, WS after copy: {ws.summary()}")
 
-    @staticmethod
-    def _rk4_bi(ai: Any, ki1: Any, ki2: Any, ki3: Any, dz: float, ctx: ComputeContext) -> Any:
-        """Compute b_i for RK4: bi = ai + dz/6 * (k1 + 2*(k2 + k3))."""
-        return ai + (dz / 6.0) * (ki1 + 2.0 * (ki2 + ki3))
-
-    @staticmethod
-    def _rk4_final(b: Any, k4: Any, dz: float, ctx: ComputeContext) -> Any:
-        """Final RK4 result: a4 = b + dz/6 * k4."""
-        return b + (dz / 6.0) * k4
+        return StepResult(a4=a_RK4.copy(), a3=a_RK3.copy(), error=error_scalar, cache=new_cache)
 
     @staticmethod
-    def _rk3(b: Any, k4: Any, k5: Any, dz: float, ctx: ComputeContext) -> Any:
-        """3rd-order result: a3 = b + dz/30 * (2*k4 + 3*k5)."""
-        return b + (dz / 30.0) * (2.0 * k4 + 3.0 * k5)
+    def _rk1_inplace(ai: Any, ki: Any, dz: float, xp, out: Any) -> Any:
+        """1st-order Runge-Kutta step into pre-allocated buffer: out = ai + dz*ki."""
+        xp.multiply(ki, dz, out=out)
+        xp.add(ai, out, out=out)
+        return out

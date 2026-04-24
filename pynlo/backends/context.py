@@ -15,6 +15,9 @@ if TYPE_CHECKING:
     from typing import Tuple
 
 from pynlo.backends.base import ArrayBackend, FFTBackend
+from pynlo.utility.logger import get_logger
+
+_log = get_logger("pynlo.workspace")
 
 
 @dataclass
@@ -28,11 +31,10 @@ class WorkspaceManager:
     """
 
     array_backend: ArrayBackend
-    dtype: type
-    shape: tuple[int, ...] | None = None
-    _buffers: dict[str, Any] = field(default_factory=dict)
+    default_dtype: type
+    _buffers: dict[tuple, Any] = field(default_factory=dict)
 
-    def get(self, name: str, shape: tuple[int, ...] | None = None) -> 'Any':
+    def get(self, name: str, shape: tuple[int, ...] | None = None, dtype: type | None = None) -> 'Any':
         """
         Get or create a workspace buffer.
 
@@ -41,7 +43,9 @@ class WorkspaceManager:
         name : str
             Buffer name for identification.
         shape : tuple of int, optional
-            Required shape if not set at initialization.
+            Required shape for the buffer.
+        dtype : type, optional
+            Data type. Defaults to default_dtype.
 
         Returns
         -------
@@ -49,19 +53,47 @@ class WorkspaceManager:
             A zero-filled buffer of the specified shape and dtype.
 
         """
-        key = (name, shape) if shape else name
+        if shape is None:
+            raise ValueError("Shape must be specified in get()")
+        dt = dtype if dtype is not None else self.default_dtype
+        key = (name, shape, dt)
 
         if key not in self._buffers:
-            if shape is None and self.shape is None:
-                raise ValueError("Shape must be specified either at init or in get()")
-            buffer_shape = shape if shape else self.shape
-            self._buffers[key] = self.array_backend.zeros(buffer_shape, self.dtype)
+            arr = self.array_backend.zeros(shape, dt)
+            self._buffers[key] = arr
+            size_mb = arr.nbytes / 1e6
+            _log.debug(f"WS ALLOC: {name} shape={shape} dtype={dt} -> {size_mb:.2f} MB")
+        else:
+            _log.debug(f"WS REUSE: {name} shape={shape} dtype={dt}")
 
         return self._buffers[key]
 
     def clear(self) -> None:
         """Clear all buffers."""
+        n = len(self._buffers)
         self._buffers.clear()
+        _log.debug(f"WS CLEAR: cleared {n} buffers")
+
+    def __len__(self) -> int:
+        return len(self._buffers)
+
+    def total_bytes(self) -> int:
+        """Get total bytes used by all buffers."""
+        return sum(arr.nbytes for arr in self._buffers.values())
+
+    def summary(self) -> str:
+        """Get a summary string of all buffers."""
+        if not self._buffers:
+            return "empty"
+
+        total_mb = self.total_bytes() / 1e6
+        by_name: dict[str, float] = {}
+        for key, arr in self._buffers.items():
+            name, _, _ = key
+            by_name[name] = by_name.get(name, 0.0) + arr.nbytes / 1e6
+
+        parts = [f"{name}={size:.1f}MB" for name, size in sorted(by_name.items())]
+        return f"total={total_mb:.1f}MB ({', '.join(parts)})"
 
 
 @dataclass

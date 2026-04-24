@@ -14,7 +14,7 @@ from pynlo.physics.equations import UPEEquation
 from pynlo.physics.solvers import Propagator, RK4IPStepper, AdaptiveController, SpectralRecorder
 from pynlo.physics.medium import PoledMediumProfile
 from pynlo.physics.effects import LinearOperatorImpl, UPENonlinearEffect
-from pynlo.backends import get_numpy_context
+from pynlo.backends import get_cupy_context
 from pynlocdfredrick import utility as ut
 
 
@@ -103,7 +103,7 @@ def run_ppln_cascaded_chi2_comparison():
     print("PYNLO FRAMEWORK")
     print("=" * 70)
 
-    ctx = get_numpy_context()
+    ctx = get_cupy_context()
     pulse_pynlo = create_gaussian(n_points, v_center, bandwidth, v0, e_p, t_fwhm, ctx)
 
     # Verify grids match

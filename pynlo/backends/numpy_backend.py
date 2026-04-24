@@ -48,6 +48,31 @@ class NumPyArrayBackend(ArrayBackend):
         """Compute |x|^2 = x.real^2 + x.imag^2."""
         return x.real**2 + x.imag**2
 
+    def add(self, a: np.ndarray, b: np.ndarray, out: np.ndarray | None = None) -> np.ndarray:
+        return self.xp.add(a, b, out=out)
+
+    def multiply(self, a, b, out: np.ndarray | None = None) -> np.ndarray:
+        return self.xp.multiply(a, b, out=out)
+
+    def scaled_add(self, a, b, alpha, out: np.ndarray | None = None) -> np.ndarray:
+        if out is None:
+            return a + alpha * b
+        self.xp.multiply(b, alpha, out=out)
+        self.xp.add(a, out, out=out)
+        return out
+
+    def subtract(self, a: np.ndarray, b: np.ndarray, out: np.ndarray | None = None) -> np.ndarray:
+        return self.xp.subtract(a, b, out=out)
+
+    def abs2_into(self, x: np.ndarray, out: np.ndarray) -> np.ndarray:
+        """Compute |x|^2 and write into real buffer out."""
+        self.xp.multiply(x.real, x.real, out=out)
+        self.xp.add(out, self.xp.multiply(x.imag, x.imag), out=out)
+        return out
+
+    def copyto(self, dst: np.ndarray, src: np.ndarray) -> None:
+        self.xp.copyto(dst, src)
+
     def max(self, x: np.ndarray) -> np.ndarray:
         return self.xp.max(x)
 
@@ -64,11 +89,18 @@ class NumPyArrayBackend(ArrayBackend):
             return x
         return float(x.item())
 
-    def l2_error(self, a4: np.ndarray, a3: np.ndarray) -> float:
+    def l2_error(self, a4: np.ndarray, a3: np.ndarray, scratch: np.ndarray | None = None) -> float:
         """Compute L2 relative error: sqrt(sum(|a4-a3|^2) / sum(|a4|^2))."""
+        xp = self.xp
+        if scratch is not None:
+            xp.subtract(a4, a3, out=scratch)
+            diff_sq = self.sum(self.abs2(scratch))
+        else:
+            # Allocate temporary: abs2(a4 - a3) creates 2 intermediate arrays
+            diff = xp.subtract(a4, a3)  # temp 1
+            diff_sq = self.sum(self.abs2(diff))  # temp 2 (abs2 returns new array)
         norm_sq = self.sum(self.abs2(a4))
-        diff_sq = self.sum(self.abs2(a4 - a3))
-        result = self.xp.sqrt(diff_sq / norm_sq)
+        result = xp.sqrt(diff_sq / norm_sq)
         return float(result)
 
 
@@ -82,7 +114,11 @@ class MKLFFTBackend(FFTBackend):
         norm_scale: float = 1.0,
         out: np.ndarray | None = None,
     ) -> np.ndarray:
-        return mkl_fft.fft(x, axis=axis, overwrite_x=(out is not None), fwd_scale=norm_scale)
+        if out is not None:
+            np.copyto(out, x)
+            mkl_fft.fft(out, axis=axis, overwrite_x=True, fwd_scale=norm_scale)
+            return out
+        return mkl_fft.fft(x, axis=axis, overwrite_x=False, fwd_scale=norm_scale)
 
     def ifft(
         self,
@@ -91,7 +127,11 @@ class MKLFFTBackend(FFTBackend):
         norm_scale: float = 1.0,
         out: np.ndarray | None = None,
     ) -> np.ndarray:
-        return mkl_fft.ifft(x, axis=axis, overwrite_x=(out is not None), fwd_scale=norm_scale)
+        if out is not None:
+            np.copyto(out, x)
+            mkl_fft.ifft(out, axis=axis, overwrite_x=True, fwd_scale=norm_scale)
+            return out
+        return mkl_fft.ifft(x, axis=axis, overwrite_x=False, fwd_scale=norm_scale)
 
     def rfft(
         self,
@@ -100,7 +140,11 @@ class MKLFFTBackend(FFTBackend):
         norm_scale: float = 1.0,
         out: np.ndarray | None = None,
     ) -> np.ndarray:
-        return mkl_fft.rfft(x, axis=axis, fwd_scale=norm_scale)
+        result = mkl_fft.rfft(x, axis=axis, fwd_scale=norm_scale)
+        if out is not None:
+            np.copyto(out, result)
+            return out
+        return result
 
     def irfft(
         self,
@@ -110,7 +154,11 @@ class MKLFFTBackend(FFTBackend):
         norm_scale: float = 1.0,
         out: np.ndarray | None = None,
     ) -> np.ndarray:
-        return mkl_fft.irfft(x, n=n, axis=axis, fwd_scale=norm_scale)
+        result = mkl_fft.irfft(x, n=n, axis=axis, fwd_scale=norm_scale)
+        if out is not None:
+            np.copyto(out, result)
+            return out
+        return result
 
     def fftshift(self, x: np.ndarray, axes: int = -1) -> np.ndarray:
         return _fftshift(x, axes=axes)

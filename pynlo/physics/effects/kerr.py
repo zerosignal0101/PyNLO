@@ -8,10 +8,42 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from pynlo.utility.logger import get_logger
+
+_log = get_logger("pynlo.effects")
+
 if TYPE_CHECKING:
     from pynlo.backends import ComputeContext
     from pynlo.physics import Grid
     from pynlo.physics.medium.snapshot import MediumSnapshot
+
+
+def _resolve_gamma(gamma_init, snapshot: MediumSnapshot, ctx: ComputeContext) -> Any:
+    """Resolve gamma from snapshot (z-dependent) or initialization value."""
+    if hasattr(snapshot, 'gamma') and snapshot.gamma is not None:
+        if snapshot.gamma_fft is not None:
+            return snapshot.gamma_fft
+        gamma_array = ctx.array.asarray(snapshot.gamma)
+        if hasattr(gamma_array, 'shape') and len(gamma_array.shape) > 0:
+            gamma = ctx.fft.ifftshift(gamma_array)
+        else:
+            gamma = gamma_array
+        snapshot.gamma_fft = gamma
+        return gamma
+    return gamma_init
+
+
+def _resolve_r3(r3_static, snapshot: MediumSnapshot) -> Any:
+    """Resolve r3 from snapshot or static value."""
+    if hasattr(snapshot, 'r3') and snapshot.r3 is not None:
+        return snapshot.r3
+    return r3_static
+
+
+def _inplace_multiply_complex_real(a_t, I_t, xp):
+    """In-place: a_t *= I_t where I_t is real-valued."""
+    xp.multiply(a_t.real, I_t, out=a_t.real)
+    xp.multiply(a_t.imag, I_t, out=a_t.imag)
 
 
 class ScalarKerrEffect:
@@ -22,15 +54,20 @@ class ScalarKerrEffect:
     ----------
     gamma : float or array
         Nonlinear parameter (in 1/(W*m)).
-        If an array, it should be in FFT order (for direct multiplication in frequency domain).
 
     """
 
     def __init__(self, gamma: float):
         self.gamma = gamma
-        # Store gamma in FFT order for direct multiplication with nl_v
-        # If gamma is a scalar, no conversion needed
-        # If gamma is an array, it should already be in FFT order
+
+    def init_workspace(self, grid: Grid, ctx: ComputeContext) -> None:
+        """Pre-allocate workspace buffers for zero-allocation evaluate()."""
+        ws = ctx.workspace
+        n = grid.n
+        ws.get("kerr.a_t", shape=(n,), dtype=ctx.complex_dtype)
+        ws.get("kerr.I_t", shape=(n,), dtype=ctx.real_dtype)
+        ws.get("kerr.result", shape=(n,), dtype=ctx.complex_dtype)
+        _log.debug(f"Kerr init: n={n}, WS={ws.summary()}")
 
     def evaluate(
         self,
@@ -40,67 +77,37 @@ class ScalarKerrEffect:
         ctx: ComputeContext,
         out: Any | None = None,
     ) -> Any:
-        """
-        Evaluate the Kerr nonlinear effect: N(a) = -1j*gamma*|a|^2*a.
+        """Evaluate the Kerr nonlinear effect: N(a) = -1j*gamma*|a|^2*a."""
+        ws = ctx.workspace
+        xp = ctx.array.xp
+        gamma = _resolve_gamma(self.gamma, snapshot, ctx)
 
-        Parameters
-        ----------
-        a_v : array
-            Field in FFT order.
-        snapshot : MediumSnapshot
-            Medium properties (gamma may be overridden from this if z-dependent).
-        grid : Grid
-            The frequency/time grid.
-        ctx : ComputeContext
-            Compute context.
-        out : array, optional
-            Output array for in-place computation.
+        # Get workspace buffers
+        a_t = ws.get("kerr.a_t", shape=(grid.n,), dtype=ctx.complex_dtype)
+        I_t = ws.get("kerr.I_t", shape=(grid.n,), dtype=ctx.real_dtype)
+        result = out if out is not None else ws.get("kerr.result", shape=(grid.n,), dtype=ctx.complex_dtype)
 
-        Returns
-        -------
-        array
-            The action of the Kerr nonlinear operator in frequency domain.
+        # IFFT to time domain → a_t
+        ctx.fft.ifft(a_v, axis=-1, norm_scale=grid.dt, out=a_t)
 
-        """
-        # Get gamma from snapshot if z-dependent, otherwise use initialization value
-        if hasattr(snapshot, 'gamma') and snapshot.gamma is not None:
-            # Use cached gamma_fft if available, otherwise compute and cache
-            if snapshot.gamma_fft is not None:
-                gamma = snapshot.gamma_fft
-            else:
-                # Need to compute FFT-order gamma from snapshot.gamma
-                gamma_array = ctx.array.asarray(snapshot.gamma)
-                if hasattr(gamma_array, 'shape') and len(gamma_array.shape) > 0:
-                    gamma = ctx.fft.ifftshift(gamma_array)
-                else:
-                    gamma = gamma_array
-                # Cache for future calls with same snapshot
-                snapshot.gamma_fft = gamma
-        else:
-            gamma = self.gamma
+        # Intensity: |a_t|^2 → I_t
+        ctx.array.abs2_into(a_t, I_t)
 
-        # IFFT to time domain
-        a_t = ctx.fft.ifft(a_v, axis=-1, norm_scale=grid.dt, out=out)
+        # In-place: a_t *= I_t
+        _inplace_multiply_complex_real(a_t, I_t, xp)
 
-        # Compute intensity: I_t = |a_t|^2
-        I_t = ctx.array.abs2(a_t)
+        # FFT back to frequency domain → result
+        ctx.fft.fft(a_t, axis=-1, norm_scale=grid.dt, out=result)
 
-        # Nonlinear term in time domain: a_t * I_t
-        nl_t = a_t * I_t
+        # Apply gamma in-place: result *= -1j * gamma
+        xp.multiply(result, -1j * gamma, out=result)
 
-        # FFT back to frequency domain
-        nl_v = ctx.fft.fft(nl_t, axis=-1, norm_scale=grid.dt)
-
-        # Apply gamma: -1j * gamma * nl_v
-        return -1j * gamma * nl_v
+        return result
 
 
 class ScalarKerrRamanEffect:
     """
     Scalar Kerr effect with Raman scattering.
-
-    This implements the fused Kerr+Raman computation where the Raman
-    response is applied via convolution in the time domain.
 
     Parameters
     ----------
@@ -113,7 +120,16 @@ class ScalarKerrRamanEffect:
 
     def __init__(self, gamma: float, r3: Any | None = None):
         self.gamma = gamma
-        self._r3_static = r3  # For z-independent Raman
+        self._r3_static = r3
+
+    def init_workspace(self, grid: Grid, ctx: ComputeContext) -> None:
+        """Pre-allocate workspace buffers for zero-allocation evaluate()."""
+        ws = ctx.workspace
+        n = grid.n
+        ws.get("kerr_raman.a_t", shape=(n,), dtype=ctx.complex_dtype)
+        ws.get("kerr_raman.I_t", shape=(n,), dtype=ctx.real_dtype)
+        ws.get("kerr_raman.I_rv", shape=(n // 2 + 1,), dtype=ctx.complex_dtype)
+        ws.get("kerr_raman.result", shape=(n,), dtype=ctx.complex_dtype)
 
     def evaluate(
         self,
@@ -123,70 +139,43 @@ class ScalarKerrRamanEffect:
         ctx: ComputeContext,
         out: Any | None = None,
     ) -> Any:
-        """
-        Evaluate the Kerr+Raman nonlinear effect.
+        """Evaluate the Kerr+Raman nonlinear effect."""
+        ws = ctx.workspace
+        xp = ctx.array.xp
+        gamma = _resolve_gamma(self.gamma, snapshot, ctx)
+        r3 = _resolve_r3(self._r3_static, snapshot)
 
-        Parameters
-        ----------
-        a_v : array
-            Field in FFT order.
-        snapshot : MediumSnapshot
-            Medium properties.
-        grid : Grid
-            The frequency/time grid.
-        ctx : ComputeContext
-            Compute context.
-        out : array, optional
-            Output array for in-place computation.
+        # Get workspace buffers
+        a_t = ws.get("kerr_raman.a_t", shape=(grid.n,), dtype=ctx.complex_dtype)
+        I_t = ws.get("kerr_raman.I_t", shape=(grid.n,), dtype=ctx.real_dtype)
+        result = out if out is not None else ws.get("kerr_raman.result", shape=(grid.n,), dtype=ctx.complex_dtype)
 
-        Returns
-        -------
-        array
-            The action of the Kerr+Raman nonlinear operator.
+        # IFFT to time domain → a_t
+        ctx.fft.ifft(a_v, axis=-1, norm_scale=grid.dt, out=a_t)
 
-        """
-        # Get gamma from snapshot (use cached gamma_fft if available)
-        if hasattr(snapshot, 'gamma') and snapshot.gamma is not None:
-            if snapshot.gamma_fft is not None:
-                gamma = snapshot.gamma_fft
-            else:
-                gamma_array = ctx.array.asarray(snapshot.gamma)
-                if hasattr(gamma_array, 'shape') and len(gamma_array.shape) > 0:
-                    gamma = ctx.fft.ifftshift(gamma_array)
-                else:
-                    gamma = gamma_array
-                snapshot.gamma_fft = gamma
-        else:
-            gamma = self.gamma
-
-        # Get r3 from snapshot or use static
-        if hasattr(snapshot, 'r3') and snapshot.r3 is not None:
-            r3 = snapshot.r3
-        else:
-            r3 = self._r3_static
-
-        # IFFT to time domain
-        a_t = ctx.fft.ifft(a_v, axis=-1, norm_scale=grid.dt, out=out)
-
-        # Compute intensity
-        I_t = ctx.array.abs2(a_t)
+        # Intensity: |a_t|^2 → I_t
+        ctx.array.abs2_into(a_t, I_t)
 
         # Apply Raman convolution if available
         if r3 is not None:
-            # RFFT of intensity
-            I_rv = ctx.fft.rfft(I_t, axis=-1, norm_scale=grid.dt)
+            I_rv = ws.get("kerr_raman.I_rv", shape=(grid.n // 2 + 1,), dtype=ctx.complex_dtype)
 
-            # Convolve with Raman response
-            Ir_rv = r3 * I_rv
+            # RFFT of intensity → I_rv
+            ctx.fft.rfft(I_t, axis=-1, norm_scale=grid.dt, out=I_rv)
 
-            # IRFFT back to time domain
-            I_t = ctx.fft.irfft(Ir_rv, n=grid.n, axis=-1, norm_scale=grid.dt)
+            # Convolve with Raman response (in-place)
+            xp.multiply(I_rv, r3, out=I_rv)
 
-        # Nonlinear term in time domain
-        nl_t = a_t * I_t
+            # IRFFT back → I_t (overwrite)
+            ctx.fft.irfft(I_rv, n=grid.n, axis=-1, norm_scale=grid.dt, out=I_t)
 
-        # FFT back to frequency domain
-        nl_v = ctx.fft.fft(nl_t, axis=-1, norm_scale=grid.dt)
+        # In-place: a_t *= I_t
+        _inplace_multiply_complex_real(a_t, I_t, xp)
 
-        # Apply gamma: -1j * gamma * nl_v
-        return -1j * gamma * nl_v
+        # FFT back to frequency domain → result
+        ctx.fft.fft(a_t, axis=-1, norm_scale=grid.dt, out=result)
+
+        # Apply gamma in-place: result *= -1j * gamma
+        xp.multiply(result, -1j * gamma, out=result)
+
+        return result
