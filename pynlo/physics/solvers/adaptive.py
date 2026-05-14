@@ -4,6 +4,11 @@ Adaptive step-size controller for ERK4(3)-IP.
 """
 from __future__ import annotations
 
+from pynlo.utility.logger import get_logger
+
+_log = get_logger("pynlo.controller")
+
+
 class AdaptiveController:
     """
     Adaptive step-size controller based on embedded Runge-Kutta error.
@@ -68,6 +73,7 @@ class AdaptiveController:
         if error_ratio > 2.0:
             # Step rejected: reduce step size by half
             next_dz = dz / 2.0
+            _log.debug(f"  [CTRL] REJECT dz={dz:.4e} error={error:.2e} ratio={error_ratio:.2f} new_dz={next_dz:.4e}")
             return False, next_dz
         else:
             # Step accepted: potentially increase step size
@@ -76,4 +82,5 @@ class AdaptiveController:
             else:
                 # Return to the previous adaptive step size after hitting a target boundary
                 next_dz = dz_adaptive if dz_adaptive is not None else dz
+            _log.debug(f"  [CTRL] ACCEPT dz={dz:.4e} error={error:.2e} ratio={error_ratio:.2f} next_dz={next_dz:.4e}")
             return True, next_dz

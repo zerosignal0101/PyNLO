@@ -349,6 +349,7 @@ n_records = len(save_z_points)
 
 # Initialize stepper and controller
 stepper = RK4IPStepper(equation)
+stepper.init_workspace(ctx)
 controller = AdaptiveController(tol=tol)
 
 # Initialize recorder

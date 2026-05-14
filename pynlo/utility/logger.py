@@ -23,7 +23,7 @@ import sys
 from typing import Optional
 
 # Default log level
-DEFAULT_LEVEL = logging.INFO
+DEFAULT_LEVEL = logging.WARN
 
 # Color codes for terminal output
 COLOR_RESET = "\033[0m"

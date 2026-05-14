@@ -6,6 +6,10 @@ from __future__ import annotations
 
 from typing import Protocol, TYPE_CHECKING
 
+from pynlo.utility.logger import get_logger
+
+_log = get_logger("pynlo.recorder")
+
 if TYPE_CHECKING:
     from pynlo.backends import ComputeContext
     from pynlo.physics import FieldState
@@ -93,6 +97,7 @@ class SpectralRecorder:
         """Initialize recording storage."""
         self._grid = state.grid
         self._n_comp = state.n_comp
+        _log.info(f"[{self.__class__.__name__}] initialize: n_records={n_records}, n_comp={state.n_comp}, grid.n={state.grid.n}")
         # Pre-allocate if possible (for CPU)
         if self.device == "cpu" and self.copy_to_host:
             import numpy as np
@@ -137,6 +142,7 @@ class SpectralRecorder:
         if self._pre_allocated:
             z = self._z[:self._idx]
             a_v = self._a_v[:self._idx]
+            n_actual = self._idx
         else:
             z = np.array(self._z) if len(self._z) > 0 else np.array([])
             if len(self._a_v) > 0:
@@ -159,7 +165,9 @@ class SpectralRecorder:
                     a_v = np.stack(a_v_list)
             else:
                 a_v = np.array([])
+            n_actual = len(z)
 
+        _log.info(f"[SpectralRecorder] finalize: recorded {n_actual} points, shape={a_v.shape}")
         return SimulationResult(
             z=z,
             a_v=a_v,
@@ -194,6 +202,7 @@ class FullRecorder:
         """Initialize recording storage."""
         self._grid = state.grid
         self._n_comp = state.n_comp
+        _log.info(f"[{self.__class__.__name__}] initialize: n_records={n_records}, n_comp={state.n_comp}, grid.n={state.grid.n}")
         # Pre-allocate if possible (for CPU)
         if self.device == "cpu" and self.copy_to_host:
             import numpy as np
@@ -246,6 +255,7 @@ class FullRecorder:
             z = self._z[:self._idx]
             a_v = self._a_v[:self._idx]
             a_t = self._a_t[:self._idx]
+            n_actual = self._idx
         else:
             z = np.array(self._z) if len(self._z) > 0 else np.array([])
             if len(self._a_v) > 0:
@@ -278,7 +288,9 @@ class FullRecorder:
             else:
                 a_v = np.array([])
                 a_t = np.array([])
+            n_actual = len(z)
 
+        _log.info(f"[FullRecorder] finalize: recorded {n_actual} points, a_v.shape={a_v.shape}, a_t.shape={a_t.shape}")
         return SimulationResult(
             z=z,
             a_v=a_v,

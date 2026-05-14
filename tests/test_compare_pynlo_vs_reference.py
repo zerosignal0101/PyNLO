@@ -28,7 +28,7 @@ def load_pynlo_data(npz_path='manakov_wdm_evolution.npz'):
     }
 
 
-def load_reference_data(npz_path='D:/C-Codes/Optical-Networks/isrs-gn-2023/ssfm_evolution_float32.npz'):
+def load_reference_data(npz_path='/home/zsig/Documents/Codes/isrs-gn-2023/manakov_wdm_evolution.npz'):
     """Load reference SSFM simulation data (float32 version)."""
     data = np.load(npz_path)
     return {

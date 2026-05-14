@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Callable, Sequence
 import numpy as np
+import time
 
 if TYPE_CHECKING:
     from pynlo.backends import ComputeContext
@@ -71,6 +72,12 @@ class Propagator:
         if ctx is None:
             from pynlo.backends import get_numpy_context
             ctx = get_numpy_context()
+
+        # Start timing
+        _run_start_time = time.monotonic()
+        _log.info(f"=== PROPAGATION START ===")
+        _log.info(f"  z_range: [{z_grid[0]:.4f}, {z_grid[-1]:.4f}] m, length={z_grid[-1] - z_grid[0]:.4f} m")
+        _log.info(f"  n_records: {len(z_grid)}, tol: {controller.tol:.1e}")
 
         z_grid = np.asarray(z_grid)
         if len(z_grid) < 2:
@@ -179,6 +186,14 @@ class Propagator:
                     ws_info = ctx.workspace.summary() if ctx.workspace else "N/A"
                     _log.info(f"Progress: {progress:.1f}% (z={z:.4f}m, dz={dz:.4e}m) WS: {ws_info}")
                     last_progress = progress
+
+        # Final summary
+        _run_elapsed = time.monotonic() - _run_start_time
+        _log.info(f"=== PROPAGATION COMPLETE ===")
+        _log.info(f"  Final z: {z:.4f} m")
+        _log.info(f"  Total steps: {iteration_count}")
+        _log.info(f"  Total time: {_run_elapsed:.2f} s ({_run_elapsed/60:.1f} min)")
+        _log.info(f"  Avg time/step: {_run_elapsed/iteration_count*1000:.2f} ms")
 
         if recorder is not None:
             return recorder.finalize()
