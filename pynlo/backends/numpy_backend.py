@@ -115,10 +115,14 @@ class MKLFFTBackend(FFTBackend):
         out: np.ndarray | None = None,
     ) -> np.ndarray:
         if out is not None:
-            np.copyto(out, x)
-            mkl_fft.fft(out, axis=axis, overwrite_x=True, fwd_scale=norm_scale)
+            mkl_fft.fft(x, out=out, axis=axis)
+            if norm_scale != 1.0:
+                out *= norm_scale
             return out
-        return mkl_fft.fft(x, axis=axis, overwrite_x=False, fwd_scale=norm_scale)
+        result = mkl_fft.fft(x, axis=axis)
+        if norm_scale != 1.0:
+            result *= norm_scale
+        return result
 
     def ifft(
         self,
@@ -128,10 +132,14 @@ class MKLFFTBackend(FFTBackend):
         out: np.ndarray | None = None,
     ) -> np.ndarray:
         if out is not None:
-            np.copyto(out, x)
-            mkl_fft.ifft(out, axis=axis, overwrite_x=True, fwd_scale=norm_scale)
+            mkl_fft.ifft(x, out=out, axis=axis)
+            if norm_scale != 1.0:
+                out /= norm_scale
             return out
-        return mkl_fft.ifft(x, axis=axis, overwrite_x=False, fwd_scale=norm_scale)
+        result = mkl_fft.ifft(x, axis=axis)
+        if norm_scale != 1.0:
+            result /= norm_scale
+        return result
 
     def rfft(
         self,
@@ -140,10 +148,14 @@ class MKLFFTBackend(FFTBackend):
         norm_scale: float = 1.0,
         out: np.ndarray | None = None,
     ) -> np.ndarray:
-        result = mkl_fft.rfft(x, axis=axis, fwd_scale=norm_scale)
         if out is not None:
-            np.copyto(out, result)
+            mkl_fft.rfft(x, out=out, axis=axis)
+            if norm_scale != 1.0:
+                out *= norm_scale
             return out
+        result = mkl_fft.rfft(x, axis=axis)
+        if norm_scale != 1.0:
+            result *= norm_scale
         return result
 
     def irfft(
@@ -154,10 +166,14 @@ class MKLFFTBackend(FFTBackend):
         norm_scale: float = 1.0,
         out: np.ndarray | None = None,
     ) -> np.ndarray:
-        result = mkl_fft.irfft(x, n=n, axis=axis, fwd_scale=norm_scale)
         if out is not None:
-            np.copyto(out, result)
+            mkl_fft.irfft(x, n=n, out=out, axis=axis)
+            if norm_scale != 1.0:
+                out /= norm_scale
             return out
+        result = mkl_fft.irfft(x, n=n, axis=axis)
+        if norm_scale != 1.0:
+            result /= norm_scale
         return result
 
     def fftshift(self, x: np.ndarray, axes: int = -1) -> np.ndarray:
