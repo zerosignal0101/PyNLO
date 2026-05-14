@@ -90,6 +90,16 @@ class ManakovEquation:
             from pynlo.backends import get_numpy_context
             ctx = get_numpy_context()
 
+        # Manakov requires CuPy/GPU — MKL FFT on CPU is far too slow for
+        # dual-polarization WDM simulations (orders of magnitude slower).
+        from pynlo.backends.numpy_backend import MKLFFTBackend
+        if isinstance(ctx.fft, MKLFFTBackend):
+            raise RuntimeError(
+                "ManakovEquation requires a CuPy (GPU) compute context. "
+                "The MKL FFT (CPU) backend is too slow for dual-polarization "
+                "WDM simulations. Use `from pynlo.backends import get_cupy_context`."
+            )
+
         # Convert arrays to backend format
         beta_comoving = ctx.array.asarray(beta_comoving)
         if alpha_comoving is not None:
