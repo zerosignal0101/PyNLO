@@ -1,39 +1,80 @@
 PyNLO: Python Nonlinear Optics
 ==============================
-This is a fork of the original PyNLO, a package for modeling the nonlinear interaction of light with matter. It started as an attempt to add 2nd-order nonlinearities to the pulse propagation model and grew into a large-scale rewrite. It is not yet at feature parity with the original, but it is getting close! Contributions and suggestions are welcome.
+PyNLO is a Python package for simulating nonlinear pulse propagation in optical media. It solves envelope equations (NLSE, UPE, Manakov) using the ERK4(3)-IP adaptive step-size method, supporting both 2nd-order (χ²) and 3rd-order (χ³) nonlinearities.
 
-Introduction
-------------
-The PyNLO package provides an easy-to-use, object-oriented set of tools for modeling the nonlinear interaction of light with matter. It provides many functionalities for representing pulses of light and nonlinear materials.
+All quantities use base SI units (Hz, s, J, W, m).
 
-Features:
-	- A solver for the propagation of light through materials with both 2nd- and 3rd-order nonlinearities.
+Propagation Equations
+---------------------
+- **Scalar NLSE** — Nonlinear Schrödinger equation with Kerr (SPM), Raman scattering, self-steepening, and arbitrary dispersion/loss.
+- **Unified Propagation Equation (UPE)** — Real-valued time-domain model supporting both χ² (SHG, SFG, DFG) and χ³ nonlinearities with anti-aliased harmonic resolution.
+- **Manakov Equation** — Dual-polarization propagation with SPM, XPM (Manakov factor 8/9), and optional Raman.
 
-	- A highly-efficient adaptive step size algorithm based on the ERK4(3)-IP method from `Balac and Mahé (2013) <https://doi.org/10.1016/j.cpc.2012.12.020>`_.
+Numerical Solver
+----------------
+- ERK4(3)-IP (embedded Runge-Kutta 4(3) interaction picture method), Balac & Mahé 2013.
+- Adaptive step-size control with configurable local error tolerance.
+- Pre-allocated workspace for zero-allocation stepping.
+- Step caching for continuous-step optimization.
 
-	- A flexible object-oriented system for treating laser pulses and optical modes.
+Medium Models
+-------------
+- **ConstantMediumProfile** — z-independent dispersion, loss, and nonlinearity.
+- **PoledMediumProfile** — z-dependent χ² polarity for quasi-phase matching (QPM) with arbitrary domain inversion patterns.
 
-	- ...and much more!
+Compute Backends
+----------------
+- **NumPy + MKL-FFT** (CPU, default)
+- **CuPy + cuFFT** (GPU, required for Manakov)
 
+Utility Modules
+---------------
+- ``chi1`` — Refractive index / beta conversion, GVD (β₂) / D-parameter conversion.
+- ``chi2`` — g2 calculation for SHG, SFG, DFG; QPM poling period design (periodic and aperiodic); dominant path analysis; SHG conversion efficiency.
+- ``chi3`` — Raman response (analytical multi-resonance model and experimental data import); gamma/g3 and n₂/gamma conversion.
+- ``taylor_series`` — Taylor expansion for dispersion from βₙ coefficients.
+- ``vacuum`` — Quantum vacuum fluctuation noise generation.
+
+Pulse Factory Functions
+-----------------------
+``create_gaussian``, ``create_sech``, ``create_parabolic``, ``create_lorentzian``, ``create_cw``
+
+Each creates a ``FieldState`` with an auto-configured ``Grid`` in a single call.
+
+Data Model
+----------
+- **Grid** — Immutable time-frequency grid with comoving frame support. Monotonic ordering for user APIs; FFT-shifted ordering internally.
+- **FieldState** — Frequency-domain envelope (root-power spectrum). Stored internally in FFT order; ``a_v_monotonic`` property for external I/O.
+- FFT normalization preserves Parseval's theorem: ``∑|a(t)|²·dt = ∑|A(ν)|²·dν = energy``.
+- **SimulationResult** — Container for recorded z, A(ν), and a(t) across the propagation.
+
+Recording
+---------
+- **SpectralRecorder** — Frequency-domain only (memory-efficient).
+- **FullRecorder** — Both frequency and time domains.
+
+Examples
+--------
+- ``silica-pcf_supercontinuum.py`` — SC generation in PCF (NLSE + Raman)
+- ``ppln_cascaded-chi2.py`` — Cascaded χ² in PPLN waveguide (UPE)
+- ``optical-solitons.py`` — Soliton dynamics, dispersive wave generation, Raman self-frequency shift (NLSE)
+- ``phase-matching.py`` — SHG coherence length, QPM, pump depletion (UPE)
 
 Installation
 ------------
-PyNLO requires Python 3. If you do not already have Python, the `Miniconda <https://docs.conda.io/en/latest/miniconda.html>`_ distribution is a good place to start.
+::
 
-Alternatively, you can install PyNLO using the `local project <https://pip.pypa.io/en/stable/topics/local-project-installs/#local-project-installs>`_ functionality of pip, i.e.::
+    pip install -e . --no-deps
 
-	pip install -e path/to/PyNLO --no-deps
+Requires Python 3, NumPy, SciPy, and mkl_fft. CuPy is optional (GPU acceleration).
 
-The path must be replaced with the actual path to the repository on your machine. Only use the ``--no-deps`` option if in a conda environment, in which case, you should separately install the dependencies using the ``conda install`` command.
+Running Tests
+-------------
+::
 
-Test out your installation with the scripts in the examples folder.
-
-
-Contributing
-------------
-Open an issue or discussion on the GitHub repository to add suggestions for improvement, ask questions, or make other comments. Additions to the tests, examples, and documentation are highly appreciated. New contributions should be based off the `develop` branch.
-
+    python tests/test_backends.py
+    python tests/test_new_framework.py
 
 License
 -------
-PyNLO is licensed under the `GNU LGPLv3 license <https://choosealicense.com/licenses/lgpl-3.0/>`_. This means that you are free to use PyNLO for any project, but all modifications to it must be kept open source. PyNLO is provided "as is" with absolutely no warranty.
+GNU LGPLv3. See COPYING.LESSER.txt.
